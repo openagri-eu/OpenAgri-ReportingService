@@ -23,6 +23,20 @@ High-level next steps for the Reporting Service:
 
 Docker version used during development: 27.0.3
 
+# How the reports look
+
+All PDF reports (field notebook, irrigation, fertilisation, crop protection, compost and animals) share one look,
+defined in `app/utils/report_style.py`: the Lato font (bundled in `app/utils/fonts/`, SIL Open Font License, see
+`Lato-OFL.txt`), the dashboard's colours, the OpenAgri header, the EU funding footer with page numbers, a title
+block, key figures, section titles, light tables and a timeline. `app/utils/report_context.py` reads what the
+reports need besides the records: the parcel, its farm and place, and names for products, machines and animals that
+records refer to by id.
+
+- Dates are written as "10 Apr 2026", and times in the parcel's local time (from its country; UTC when unknown).
+- Amounts per hectare also show the total for the field, worked out from the parcel area.
+- Parcel maps use OpenStreetMap tiles, with the parcel outlined, a scale bar and the credit OpenStreetMap requires.
+- Records dated after the report is made are marked "Planned" and left out of totals.
+
 # Installation
 
 There are two ways to install this service, via docker or directly from source.
