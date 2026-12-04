@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Optional, Union
 from pydantic import BaseModel, Field
 
 from schemas.compost import HasResult
@@ -31,6 +31,15 @@ class Animal(BaseModel):
     dateModified: Optional[datetime] = None
 
 
+class MilkValue(BaseModel):
+    """A milk recording value. Farm Calendar sends these as numbers (e.g. 30.1), observations' results as text."""
+
+    type: Optional[str] = Field(alias="@type", default=None)
+    id: Optional[str] = Field(alias="@id", default=None)
+    unit: Optional[str] = None
+    hasValue: Optional[Union[float, str]] = None
+
+
 class AnimalActivity(BaseModel):
     """
     Model for FarmCalendar AnimalActivity / AnimalLactatingActivity records.
@@ -55,10 +64,10 @@ class AnimalActivity(BaseModel):
     hasDaysInMilk: Optional[str] = None
     hasLactationNumber: Optional[str] = None
     hasControl: Optional[str] = None
-    hasTotalMilkYield: Optional[HasResult] = None
-    hasMilkYield: Optional[HasResult] = None
-    hasRCS: Optional[HasResult] = None
-    hasUrea: Optional[HasResult] = None
-    hasFat: Optional[HasResult] = None
-    hasProtein: Optional[HasResult] = None
-    hasDryMatter: Optional[HasResult] = None
+    hasTotalMilkYield: Optional[MilkValue] = None
+    hasMilkYield: Optional[MilkValue] = None
+    hasRCS: Optional[MilkValue] = None
+    hasUrea: Optional[MilkValue] = None
+    hasFat: Optional[MilkValue] = None
+    hasProtein: Optional[MilkValue] = None
+    hasDryMatter: Optional[MilkValue] = None

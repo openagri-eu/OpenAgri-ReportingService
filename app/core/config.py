@@ -40,7 +40,12 @@ class Settings(BaseSettings):
         "animal_lactating_activities": "/AnimalLactatingActivities/",
         "materials": "/AddRawMaterialOperations/",
         "machines": "/AgriculturalMachines/",
-        "farm": "/Farm/"
+        "farm": "/Farm/",
+        "fertilizers": "/Fertilizers/",
+        "crop_planting": "/CropPlantingActivities/",
+        "crop_harvest": "/CropHarvestActivities/",
+        "start_cultivation": "/StartCultivationActivities/",
+        "end_cultivation": "/EndCultivationActivities/",
     }
 
     REPORTING_FORECASTING_BASE_URL: str = ""

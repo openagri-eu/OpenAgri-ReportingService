@@ -152,3 +152,93 @@ def render_parcel_point_image(pdf, lat: float, lon: float) -> bool:
     except Exception as e:
         logger.error(f"Error drawing point marker, map image kept without it: {e}")
     return True
+
+
+# --------------------------------------------------------------------------- map placed in a page layout
+
+SCALE_STEPS_M = (5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000)
+
+
+def _scale_bar(pdf, x: float, y: float, w_mm: float, metres_wide: float) -> None:
+    """A short ruler in the map's lower-left corner, sized to a round distance."""
+    from utils.report_style import TEXT, SANS
+
+    if metres_wide <= 0:
+        return
+    target = metres_wide * 0.25
+    step = min(SCALE_STEPS_M, key=lambda s: abs(s - target))
+    bar = step / metres_wide * w_mm
+    label = f"{step // 1000} km" if step >= 1000 else f"{step} m"
+    pdf.set_font(SANS, "", 6.8)
+    box_w = bar + pdf.get_string_width(label) + 5
+    with pdf.local_context(fill_opacity=0.85):
+        pdf.set_fill_color(255, 255, 255)
+        pdf.rect(x - 1.5, y - 2.2, box_w, 5.6, style="F", round_corners=True, corner_radius=1)
+    pdf.set_draw_color(*TEXT)
+    pdf.set_line_width(0.4)
+    pdf.line(x, y + 1.5, x + bar, y + 1.5)
+    pdf.line(x, y + 0.6, x, y + 1.5)
+    pdf.line(x + bar, y + 0.6, x + bar, y + 1.5)
+    pdf.set_xy(x + bar + 1.5, y - 0.2)
+    pdf.set_text_color(*TEXT)
+    pdf.cell(0, 2.9, label)
+
+
+def draw_parcel_map(pdf, wkt: str | None, lat: float | None, lon: float | None,
+                    x: float, y: float, w: float) -> float:
+    """
+    The parcel on an OpenStreetMap map at (x, y), w mm wide: the boundary outlined in the dashboard's
+    blue (a pin when only the parcel's point is known), a scale bar and the map credit OpenStreetMap's
+    licence requires. Returns the height used, or 0 when no map could be made (nothing is drawn then).
+    """
+    from utils.report_style import DARK, PRIMARY, DIVIDER, MUTED, SANS
+
+    rings = None
+    try:
+        if wkt:
+            rings = parse_wkt_rings(wkt)
+            bbox = compute_padded_bbox(rings, target_aspect_ratio=PARCEL_IMAGE_ASPECT_RATIO)
+        elif lat and lon:
+            bbox = compute_point_bbox(lat, lon, target_aspect_ratio=PARCEL_IMAGE_ASPECT_RATIO)
+        else:
+            return 0
+        image_bytes, zoom, origin_x, origin_y, px_w, px_h = fetch_osm_map_for_bbox(*bbox)
+    except (ParcelGeometryException, OSMMapException) as e:
+        logger.info(f"Parcel map unavailable: {e}")
+        return 0
+
+    h = w * px_h / px_w
+    pdf.image(io.BytesIO(image_bytes), type="png", x=x, y=y, w=w, h=h)
+
+    def on_page(lon_, lat_):
+        px, py = lonlat_to_pixel_in_crop(lon_, lat_, zoom, origin_x, origin_y)
+        return x + px / px_w * w, y + py / px_h * h
+
+    try:
+        if rings:
+            for ring in rings:
+                points = [on_page(p[0], p[1]) for p in ring]
+                pdf.set_fill_color(*PRIMARY)
+                with pdf.local_context(fill_opacity=0.18):
+                    pdf.polygon(points, style="F")
+                pdf.set_draw_color(*DARK)
+                pdf.set_line_width(0.6)
+                pdf.polygon(points, style="D")
+        else:
+            draw_pin_marker(pdf, *on_page(lon, lat))
+    except Exception as e:
+        logger.error(f"Error drawing the parcel on its map, map kept without it: {e}")
+
+    min_lon, min_lat, max_lon, max_lat = bbox
+    metres_wide = (max_lon - min_lon) * 111320 * math.cos(math.radians((min_lat + max_lat) / 2))
+    _scale_bar(pdf, x + 3, y + h - 5.5, w, metres_wide)
+
+    pdf.set_draw_color(*DIVIDER)
+    pdf.set_line_width(0.3)
+    pdf.rect(x, y, w, h)
+    pdf.set_xy(x, y + h + 1.2)
+    pdf.set_font(SANS, "", 6.8)
+    pdf.set_text_color(*MUTED)
+    caption = "Parcel boundary as recorded." if rings else "Parcel location as recorded (no boundary)."
+    pdf.cell(w, 3, f"{caption} Map data © OpenStreetMap contributors.")
+    return h + 5

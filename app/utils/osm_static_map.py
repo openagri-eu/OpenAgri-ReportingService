@@ -2,6 +2,8 @@ import io
 import math
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 from PIL import Image
 
 from core import settings
@@ -72,11 +74,17 @@ def fetch_osm_map_for_bbox(
     canvas = Image.new("RGB", ((tile_x_max - tile_x_min + 1) * TILE_SIZE, (tile_y_max - tile_y_min + 1) * TILE_SIZE))
 
     headers = {"User-Agent": settings.REPORTING_OSM_USER_AGENT}
+    # One connection for all of a map's tiles, and a few retries: a single failed tile (a passing network
+    # error, or the tile server asking to slow down) would otherwise leave the whole map out of the report.
+    session = requests.Session()
+    session.mount("https://", HTTPAdapter(max_retries=Retry(
+        total=3, backoff_factor=0.6, status_forcelist=(429, 500, 502, 503, 504), allowed_methods=("GET",),
+    )))
     for tx in range(tile_x_min, tile_x_max + 1):
         for ty in range(tile_y_min, tile_y_max + 1):
             url = settings.REPORTING_OSM_TILE_URL.format(z=zoom, x=tx, y=ty)
             try:
-                resp = requests.get(url, headers=headers, timeout=10)
+                resp = session.get(url, headers=headers, timeout=10)
                 resp.raise_for_status()
                 tile_img = Image.open(io.BytesIO(resp.content)).convert("RGB")
             except Exception as e:
