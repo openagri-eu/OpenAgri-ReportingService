@@ -81,15 +81,28 @@ def decode_jwt_token(token: str) -> dict:
     return decoded
 
 
+def farm_calendar_to_date(to_date: datetime.date) -> str:
+    """
+    Farm Calendar's toDate filter for a report that runs up to and including `to_date`.
+
+    Farm Calendar keeps activities that start on or before toDate and reads a bare date as
+    midnight at the start of that day, so "toDate=2026-12-04" would leave out everything later
+    on 4 December. The last moment of the day keeps the whole day without reaching into the
+    next one (activities recorded without a time start at midnight).
+    """
+    return datetime.datetime.combine(to_date, datetime.time.max).isoformat()
+
+
 def decode_dates_filters(
     params: dict, from_date: datetime.date = None, to_date: datetime.date = None
 ):
+    """Add a report's period to Farm Calendar list filters; both dates are included."""
     try:
         if from_date:
             from_date = from_date.strftime("%Y-%m-%d")
             params["fromDate"] = from_date
         if to_date:
-            params["toDate"] = to_date.strftime("%Y-%m-%d")
+            params["toDate"] = farm_calendar_to_date(to_date)
     except Exception as e:
         logger.info(
             f"Error in parsing date: {e}. Request will be sent without date filters."
