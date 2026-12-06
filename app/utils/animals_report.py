@@ -29,6 +29,13 @@ def parse_animal_data(data: Union[List[dict], str]) -> Optional[List[Animal]]:
         return None
 
 
+def _animal_parcel_id(animal: Animal) -> Optional[str]:
+    """Raw id of the parcel an animal is on ("urn:farmcalendar:FarmParcel:<uuid>" -> "<uuid>")."""
+    if not animal.hasAgriParcel or not animal.hasAgriParcel.id:
+        return None
+    return animal.hasAgriParcel.id.split(":")[-1]
+
+
 def _fetch_animal_activities(animal_id: str, token: dict[str, str], params: dict) -> list:
     """
     Fetch AnimalActivity and AnimalLactatingActivity records for a FarmAnimal.
@@ -146,6 +153,18 @@ def _date_range_cell(start, end) -> str:
     if start_str == end_str:
         return f"{start_str} ({start.strftime('%H:%M')}-{end.strftime('%H:%M')})"
     return f"{start_str} - {end_str}"
+
+
+def _period_text(from_date, to_date) -> str:
+    """The report period, e.g. 'from 01/11/2026 to 04/12/2026' (both dates included); '' without dates."""
+    fmt = "%d/%m/%Y"
+    if from_date and to_date:
+        return f"from {from_date.strftime(fmt)} to {to_date.strftime(fmt)}"
+    if from_date:
+        return f"from {from_date.strftime(fmt)}"
+    if to_date:
+        return f"up to {to_date.strftime(fmt)}"
+    return ""
 
 
 def _parcel_cell(ref: Optional[dict], parcel_identifiers: dict) -> str:
@@ -290,6 +309,8 @@ def create_pdf_from_animals(
     animal_activities_by_animal: dict[str, List[AnimalActivity]] = None,
     machine_names: dict[str, str] = None,
     parcel_identifiers: dict[str, str] = None,
+    from_date=None,
+    to_date=None,
 ):
     """
     Create PDF report from animal records
@@ -314,6 +335,9 @@ def create_pdf_from_animals(
         ln=True,
         align="C",
     )
+    period = _period_text(from_date, to_date)
+    if period:
+        pdf.cell(0, 7, f"Activities {period}", ln=True, align="C")
     pdf.ln(5)
 
     pdf.set_font("FreeSerif", "B", 12)
@@ -509,40 +533,68 @@ def process_animal_data(
 ) -> None:
     """
     Process animal data and generate PDF report
+
+    The animals are the one farm_animal_id, the Farm Calendar list matching `params`
+    (parcel, animal_group, name, status), or the uploaded `data`. The parcel in `params`
+    applies to all three. from_date and to_date (both included) limit the activities.
     """
+    params = dict(params or {})
+    parcel_filter = params.get("parcel")
+
     if farm_animal_id:
-        json_data = make_get_request(
+        animal = make_get_request(
             url=f'{settings.REPORTING_FARMCALENDAR_BASE_URL}{settings.REPORTING_FARMCALENDAR_URLS["animals"]}{farm_animal_id}/',
             token=token,
             params={"format": "json"},
         )
+        if not animal:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Couldn't read farm animal {farm_animal_id} from Farm Calendar; it may have been deleted.",
+            )
+        json_data = [animal]
 
-        json_data = [json_data] if json_data else None
-
-    else:
-        if params:
-            params["format"] = "json"
-            decode_dates_filters(params, from_date, to_date)
-            json_data = make_get_request(
-                url=f'{settings.REPORTING_FARMCALENDAR_BASE_URL}{settings.REPORTING_FARMCALENDAR_URLS["animals"]}',
-                token=token,
-                params=params,
+    elif not data:
+        # FarmAnimals has no date filters; the dates apply to the activities below.
+        params["format"] = "json"
+        json_data = make_get_request(
+            url=f'{settings.REPORTING_FARMCALENDAR_BASE_URL}{settings.REPORTING_FARMCALENDAR_URLS["animals"]}',
+            token=token,
+            params=params,
+        )
+        if json_data is None:
+            raise HTTPException(
+                status_code=500,
+                detail="Couldn't read the farm animals from Farm Calendar. Please try again later.",
             )
 
-        else:
-            if not settings.REPORTING_USING_GATEKEEPER:
-                data = json.loads(data)
-                json_data = data.get("@graph")
-            else:
-                json_data = make_get_request(
-                    url=f'{settings.REPORTING_FARMCALENDAR_BASE_URL}{settings.REPORTING_FARMCALENDAR_URLS["animals"]}',
-                    token=token,
-                    params={"format": "json"},
-                )
+    else:
+        try:
+            json_data = json.loads(data).get("@graph")
+        except (ValueError, AttributeError):
+            raise HTTPException(
+                status_code=422,
+                detail='The uploaded file must be JSON-LD with the animals in "@graph".',
+            ) from None
+
     if json_data:
         animals = parse_animal_data(json_data)
+        if animals is None:
+            raise HTTPException(
+                status_code=422,
+                detail="The farm animal records could not be read; some required fields are missing or invalid.",
+            )
     else:
         animals = []
+
+    if parcel_filter:
+        on_parcel = [an for an in animals if _animal_parcel_id(an) == str(parcel_filter)]
+        if farm_animal_id and not on_parcel:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Farm animal {farm_animal_id} is not on parcel {parcel_filter}.",
+            )
+        animals = on_parcel
 
     animal_activities_by_animal: dict[str, list] = {}
     if animals and settings.REPORTING_USING_GATEKEEPER:
@@ -566,12 +618,13 @@ def process_animal_data(
 
     try:
         anima_pdf = create_pdf_from_animals(
-            animals, token, animal_activities_by_animal, machine_names, parcel_identifiers
+            animals, token, animal_activities_by_animal, machine_names, parcel_identifiers,
+            from_date=from_date, to_date=to_date,
         )
-    except Exception:
+    except Exception as e:
         raise HTTPException(
-            status_code=400, detail="PDF generation of animal report failed."
-        )
+            status_code=500, detail="PDF generation of the animal report failed."
+        ) from e
 
 
     pdf_dir = f"{settings.PDF_DIRECTORY}{pdf_file_name}"

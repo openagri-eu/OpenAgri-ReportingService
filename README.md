@@ -62,6 +62,16 @@ The application will be served on http://127.0.0.1:8009 (I.E. typing localhost/d
 
 Full list of APIs available you can check [here](https://editor.swagger.io/?url=https://gist.githubusercontent.com/JoleVLF/7f5771b23a44e508b82e47d5fafd9f9c/raw/)
 # Documentation
+
+Reports are made in the background: each POST answers with the report's `uuid` straight away, and
+the PDF is then fetched with the GET endpoint below.
+
+- `from_date` and `to_date` are both included in a report (a report up to today includes today's
+  activities). A `from_date` later than `to_date` is refused with 422.
+- Farm Calendar ids (`irrigation_id`, `fertilization_id`, `pesticide_id`, `operation_id`,
+  `farm_animal_id`, `parcel_id`) must be UUIDs; anything else is refused with 422 before a report
+  is queued.
+
 <h3>GET</h3>
 
 ```
@@ -77,7 +87,11 @@ Full list of APIs available you can check [here](https://editor.swagger.io/?url=
 
 ## Response
 
-Response is generated PDF file.
+- 200: the generated PDF file.
+- 202: the report is still being made; try again in a few seconds.
+- 422 or 500: the report could not be made; `detail` says why (for example, the operation was
+  deleted from Farm Calendar). 422 means the report can't be made from what was asked or found,
+  500 an error in the reporting service or Farm Calendar.
 
 <h3>POST</h3>
 
@@ -350,8 +364,8 @@ Response is uuid of generated PDF file.
 ```
 
 Retrieve a previously generated standalone-observation PDF. **No authentication
-required.** Returns the PDF with status 200 when ready, or 202 while generation is
-still in progress.
+required.** Returns the PDF with status 200 when ready, 202 while generation is
+still in progress, or 422/500 with the reason in `detail` if it could not be made.
 
 ### report_id
 - **Type**: `uuid str`

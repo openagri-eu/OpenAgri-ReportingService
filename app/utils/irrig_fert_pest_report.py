@@ -388,11 +388,14 @@ def process_irrigation_fertilization_data(
     """
     data_used = False
     url_use = "irrigations"
+    kind = "irrigation"
 
     if fertilization_flag:
         url_use = "fertilization"
+        kind = "fertilisation"
     elif pesticides_flag:
         url_use = "pesticides"
+        kind = "crop protection"
 
     if operation_id:
         json_data = make_get_request(
@@ -400,8 +403,13 @@ def process_irrigation_fertilization_data(
             token=token,
             params={"format": "json"},
         )
+        if not json_data:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Couldn't read {kind} operation {operation_id} from Farm Calendar; it may have been deleted.",
+            )
 
-        json_data = [json_data] if json_data else None
+        json_data = [json_data]
 
     else:
         if not data:
@@ -415,6 +423,11 @@ def process_irrigation_fertilization_data(
                 token=token,
                 params=params,
             )
+            if json_data is None:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Couldn't read the {kind} operations from Farm Calendar. Please try again later.",
+                )
 
         else:
             data_used = True
@@ -442,10 +455,10 @@ def process_irrigation_fertilization_data(
             irrigation_flag=irrigation_flag,
             fertilization_flag=fertilization_flag,
         )
-    except Exception:
+    except Exception as e:
         raise HTTPException(
-            status_code=400, detail="PDF generation of irrigation report failed."
-        )
+            status_code=500, detail=f"PDF generation of the {kind} report failed."
+        ) from e
     pdf_dir = f"{settings.PDF_DIRECTORY}{pdf_file_name}"
     os.makedirs(os.path.dirname(f"{pdf_dir}.pdf"), exist_ok=True)
     pdf.output(f"{pdf_dir}.pdf")

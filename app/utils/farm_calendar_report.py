@@ -506,7 +506,12 @@ def process_farm_calendar_data(
                 )
 
                 # Operations are not array it is only one element (ID used)
-                operations = [operations] if operations else []
+                if not operations:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"Couldn't read compost operation {operation_id} from Farm Calendar; it may have been deleted.",
+                    )
+                operations = [operations]
                 if operations:
                     if not calendar_activity_type:
                         id = operations[0]["activityType"]["@id"].split(":")[3]
@@ -576,7 +581,9 @@ def process_farm_calendar_data(
         pdf.output(f"{pdf_dir}.pdf")
         notify_stress_test_callback(pdf_file_name)
 
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=400, detail=f"Error processing farm calendar data: {str(e)}"
-        )
+        ) from e
