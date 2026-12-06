@@ -9,19 +9,19 @@ from os import path, environ
 class Settings(BaseSettings):
     PROJECT_ROOT: str = path.dirname(path.dirname(path.realpath(__file__)))
 
-    REPORTING_GATEKEEPER_USERNAME: str
-    REPORTING_GATEKEEPER_PASSWORD: str
-    REPORTING_BACKEND_CORS_ORIGINS: Any
+    REPORTING_GATEKEEPER_USERNAME: Optional[str] = None
+    REPORTING_GATEKEEPER_PASSWORD: Optional[str] = None
+    REPORTING_BACKEND_CORS_ORIGINS: Any = ["*"]
 
     REPORTING_POSTGRES_USER: str
     REPORTING_POSTGRES_PASSWORD: str
-    REPORTING_POSTGRES_DB: str
-    REPORTING_POSTGRES_HOST: str
-    REPORTING_POSTGRES_PORT: int
-    REPORTING_SERVICE_NAME: str
-    REPORTING_SERVICE_PORT: int
+    REPORTING_POSTGRES_DB: str = "reporting"
+    REPORTING_POSTGRES_HOST: str = "reportingdb"
+    REPORTING_POSTGRES_PORT: int = 5432
+    REPORTING_SERVICE_NAME: str = "reporting"
+    REPORTING_SERVICE_PORT: int = 8006
     REPORTING_USING_GATEKEEPER: bool = True
-    REPORTING_GATEKEEPER_BASE_URL: str
+    REPORTING_GATEKEEPER_BASE_URL: str = "http://gatekeeper:8001/"
     REPORTING_FARMCALENDAR_BASE_URL: str = "api/proxy/farmcalendar/api/v1"
     REPORTING_FARMCALENDAR_URLS: dict = {
         "irrigations": "/IrrigationOperations/",
@@ -66,25 +66,21 @@ class Settings(BaseSettings):
     SQLALCHEMY_DATABASE_URI: Optional[str] = None
 
     @field_validator("SQLALCHEMY_DATABASE_URI", mode="before")
-    def assemble_db_connection(cls, v: Optional[str], values) -> Any:
+    def assemble_db_connection(cls, v: Optional[str], info) -> Any:
         if isinstance(v, str):
             return v
-
-        url = "postgresql://{}:{}@{}:{}/{}".format(
-            environ.get("REPORTING_POSTGRES_USER"),
-            environ.get("REPORTING_POSTGRES_PASSWORD"),
-            environ.get("REPORTING_POSTGRES_HOST"),
-            environ.get("REPORTING_POSTGRES_PORT", 5439),
-            environ.get("REPORTING_POSTGRES_DB"),
+        # Built from the settings above (defaults included), which are validated before this field.
+        d = info.data
+        return "postgresql://{}:{}@{}:{}/{}".format(
+            d.get("REPORTING_POSTGRES_USER"), d.get("REPORTING_POSTGRES_PASSWORD"), d.get("REPORTING_POSTGRES_HOST"),
+            d.get("REPORTING_POSTGRES_PORT"), d.get("REPORTING_POSTGRES_DB"),
         )
-
-        return url
 
     PASSWORD_SCHEMA_OBJ: PasswordValidator = PasswordValidator()
     PASSWORD_SCHEMA_OBJ.min(8).max(
         100
     ).has().uppercase().has().lowercase().has().digits().has().no().spaces()
-    JWT_ACCESS_TOKEN_EXPIRATION_TIME: int
+    JWT_ACCESS_TOKEN_EXPIRATION_TIME: int = 240   # minutes
     JWT_SIGNING_KEY: str
 
 

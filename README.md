@@ -95,11 +95,11 @@ Settings come from environment variables (`app/core/config.py`); `.env.example` 
 |----------|---------|---------|
 | `REPORTING_POSTGRES_USER`, `REPORTING_POSTGRES_PASSWORD`, `REPORTING_POSTGRES_DB`, `REPORTING_POSTGRES_HOST`, `REPORTING_POSTGRES_PORT` | required | PostgreSQL connection. With `compose.yaml` the host is the `reportingdb` service, which listens on `REPORTING_POSTGRES_PORT`. |
 | `JWT_SIGNING_KEY` | required | Key that signs the service's own login tokens (used when Gatekeeper is off). |
-| `JWT_ACCESS_TOKEN_EXPIRATION_TIME` | required | Lifetime of those tokens, in minutes. |
-| `REPORTING_SERVICE_NAME`, `REPORTING_SERVICE_PORT` | required | The port the service listens on (and compose publishes). Both are registered in Gatekeeper as `http://<name>:<port>/`. |
+| `JWT_ACCESS_TOKEN_EXPIRATION_TIME` | `240` | Lifetime of those tokens, in minutes. |
+| `REPORTING_SERVICE_NAME`, `REPORTING_SERVICE_PORT` | `reporting`, `8006` | The port the service listens on (and compose publishes). Both are registered in Gatekeeper as `http://<name>:<port>/`. |
 | `REPORTING_USING_GATEKEEPER` | `True` | `True`: tokens are checked by Gatekeeper, the report endpoints are registered there at start-up and data is read from Farm Calendar through Gatekeeper's proxy. `False`: the service's own users (`/api/v1/user/register/`, `/api/v1/login/access-token/`); report data must then be uploaded as `data`, and the field notebook is not available. |
-| `REPORTING_GATEKEEPER_BASE_URL`, `REPORTING_GATEKEEPER_USERNAME`, `REPORTING_GATEKEEPER_PASSWORD` | required | Gatekeeper address (ending in `/`) and the account the service registers its endpoints with. |
-| `REPORTING_BACKEND_CORS_ORIGINS` | required | Allowed CORS origins (the example uses `["*"]`). |
+| `REPORTING_GATEKEEPER_BASE_URL`, `REPORTING_GATEKEEPER_USERNAME`, `REPORTING_GATEKEEPER_PASSWORD` | `http://gatekeeper:8001/`, none, none | Gatekeeper address (ending in `/`) and the account the service registers its endpoints with. |
+| `REPORTING_BACKEND_CORS_ORIGINS` | `["*"]` | Allowed CORS origins (the example uses `["*"]`). |
 | `ENABLE_STRESS_TEST_NOTIFICATIONS`, `STRESS_TEST_CALLBACK_URL` | `False`, none | When both are set, the service POSTs `{"uuid": ..., "status": "ready"}` to the URL each time a PDF is ready. `compose.yaml` does not pass them to the container. |
 
 Settings with defaults that `.env.example` leaves out: `REPORTING_FARMCALENDAR_BASE_URL`
