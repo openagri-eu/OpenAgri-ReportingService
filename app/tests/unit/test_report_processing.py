@@ -102,7 +102,13 @@ class TestReportProcessing(TestCase):
         for _, params in activity_calls:
             assert params["fromDate"] == "2026-11-01"
             assert params["toDate"] == "2026-12-04T23:59:59.999999"
-            assert params["animal"] == ANIMAL
+            # The animal's own activities, or the herd's (no single animal) on the same parcel.
+            assert params.get("animal") == ANIMAL or (
+                "animal" not in params and params["parcel"] == PARCEL
+            )
+        assert any(
+            "animal" not in params for _, params in activity_calls
+        ), "the herd's activities on the parcel were not fetched"
         assert create_pdf.call_args.kwargs["from_date"] == datetime.date(2026, 11, 1)
         assert create_pdf.call_args.kwargs["to_date"] == datetime.date(2026, 12, 4)
 

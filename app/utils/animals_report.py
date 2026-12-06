@@ -4,13 +4,18 @@ import os
 from typing import List, Union
 
 from fastapi import HTTPException
-from fpdf.fonts import FontFace
 
 from core import settings
-from utils import EX, add_fonts, decode_jwt_token, decode_dates_filters, get_parcel_info, FarmInfo, notify_stress_test_callback
+from utils import decode_dates_filters, get_parcel_info, notify_stress_test_callback
 from schemas.animals import *
+import datetime as dt
 from utils.farm_calendar_report import geolocator
+from utils.generate_aggregation_data import line_chart
 from utils.json_handler import make_get_request
+from utils.report_context import farm_and_parcel, load_parcel
+from utils.report_style import (
+    CONTENT_WIDTH, DASH, LEFT, LocalTime, ReportPDF, day, day_long, number, period_text, plain, span, unit_text,
+)
 
 
 logging.basicConfig(level=logging.INFO)
@@ -78,18 +83,6 @@ def _fetch_animal_activities(animal_id: str, token: dict[str, str], params: dict
     return list(by_id.values())
 
 
-def _hr_cell(hr) -> str:
-    if not hr or hr.hasValue in (None, ""):
-        return "—"
-    unit = f" {hr.unit}" if hr.unit else ""
-    return f"{hr.hasValue}{unit}"
-
-
-def _urn_ref_cell(ref: Optional[dict]) -> str:
-    ref_id = (ref or {}).get("@id") or ""
-    return ref_id.split(":")[-1] if ref_id else "—"
-
-
 def _fetch_machine_name(machine_id: str, token: dict[str, str]) -> Optional[str]:
     """Look up an AgriculturalMachine's display name. Returns None on any failure."""
     if not machine_id:
@@ -143,164 +136,50 @@ def _collect_parcel_identifiers(animal_activities_by_animal: dict, token: dict[s
     return parcel_identifiers
 
 
-def _date_range_cell(start, end) -> str:
-    if not start:
-        return "—"
-    start_str = start.strftime("%d/%m/%Y")
-    if not end:
-        return start_str
-    end_str = end.strftime("%d/%m/%Y")
-    if start_str == end_str:
-        return f"{start_str} ({start.strftime('%H:%M')}-{end.strftime('%H:%M')})"
-    return f"{start_str} - {end_str}"
+SEX = {1: "Female", 2: "Male"}
 
 
-def _period_text(from_date, to_date) -> str:
-    """The report period, e.g. 'from 01/11/2026 to 04/12/2026' (both dates included); '' without dates."""
-    fmt = "%d/%m/%Y"
-    if from_date and to_date:
-        return f"from {from_date.strftime(fmt)} to {to_date.strftime(fmt)}"
-    if from_date:
-        return f"from {from_date.strftime(fmt)}"
-    if to_date:
-        return f"up to {to_date.strftime(fmt)}"
-    return ""
-
-
-def _parcel_cell(ref: Optional[dict], parcel_identifiers: dict) -> str:
-    ref_id = (ref or {}).get("@id") or ""
-    if not ref_id:
-        return "—"
-    p_id = ref_id.split(":")[-1]
-    return parcel_identifiers.get(p_id) or p_id or "—"
-
-
-def _machinery_cell(machinery: List[dict], machine_names: dict) -> str:
-    if not machinery:
-        return "—"
-    names = []
-    for m in machinery:
-        m_id = (m.get("@id") or "").split(":")[-1]
-        names.append(machine_names.get(m_id) or m_id or "—")
-    return ", ".join(names)
-
-
-def _part_of_cell(ref: Optional[dict], title_by_id: dict) -> str:
-    # isPartOfActivity is a URNRelatedField declared with a fixed
-    # class_names=['FarmCalendarActivity'] (apis/serializers/farm_activities.py),
-    # so its "@id" always reads "...:FarmCalendarActivity:<uuid>" regardless of
-    # the target's real subtype - never the same string as that target's own
-    # "@id" (which embeds its real class name). Match on the raw uuid instead.
-    ref_id = (ref or {}).get("@id") or ""
-    if not ref_id:
-        return "—"
-    raw_id = ref_id.split(":")[-1]
-    return title_by_id.get(raw_id) or _urn_ref_cell(ref)
-
-
-def _render_activities_table(
-    pdf: EX,
-    activities: List[AnimalActivity],
-    title_by_id: dict,
-    machine_names: dict,
-    parcel_identifiers: dict,
-    empty_message: str = "No animal activities recorded for this animal.",
-):
-    """Every field the user can fill in the Register Activity form (shared by Activities and Milk Recording)."""
-    if not activities:
-        pdf.set_font("FreeSerif", "", 10)
-        pdf.cell(0, 8, empty_message, ln=True)
-        return
-
+def _value(result) -> Optional[float]:
+    if not result or result.hasValue in (None, ""):
+        return None
     try:
-        activities = sorted(activities, key=lambda a: a.hasStartDatetime or datetime.min)
-    except Exception:
-        pass
-
-    pdf.set_font("FreeSerif", "B", 8)
-    with pdf.table(text_align="CENTER", padding=0.5) as table:
-        row = table.row()
-        row.cell("Date")
-        row.cell("Title")
-        row.cell("Details")
-        row.cell("Parcel")
-        row.cell("Machinery")
-        row.cell("Responsible Agent")
-        row.cell("Part Of")
-        pdf.set_font("FreeSerif", "", 8)
-        for act in activities:
-            row = table.row()
-            row.cell(_date_range_cell(act.hasStartDatetime, act.hasEndDatetime))
-            row.cell(act.title or "—")
-            row.cell(act.details or "—")
-            row.cell(_parcel_cell(act.hasAgriParcel, parcel_identifiers))
-            row.cell(_machinery_cell(act.usesAgriculturalMachinery, machine_names))
-            row.cell(act.responsibleAgent or "—")
-            row.cell(_part_of_cell(act.isPartOfActivity, title_by_id))
+        return float(result.hasValue)
+    except (TypeError, ValueError):
+        return None
 
 
-def _render_milk_metrics_table(pdf: EX, activities: List[AnimalActivity]):
-    """AnimalLactatingActivity entries, one column per lactation metric (base fields shown separately)."""
-    if not activities:
-        pdf.set_font("FreeSerif", "", 10)
-        pdf.cell(0, 8, "No milk recording data for this animal.", ln=True)
-        return
+def _value_text(result, decimals=None) -> str:
+    value = _value(result)
+    if value is None:
+        return plain(result.hasValue) if result and result.hasValue not in (None, "") else DASH
+    return number(value, decimals, trim=decimals is None)
 
+
+def _count_text(value) -> str:
+    """Farm Calendar keeps days in milk and lactation number as decimals ("140.00")."""
     try:
-        activities = sorted(activities, key=lambda a: a.hasStartDatetime or datetime.min)
-    except Exception:
-        pass
-
-    pdf.set_font("FreeSerif", "B", 8)
-    with pdf.table(
-        text_align="CENTER", padding=0.5,
-        col_widths=(1.6, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 1.5),
-    ) as table:
-        row = table.row()
-        row.cell("Date")
-        row.cell("Days in Milk")
-        row.cell("Lactation #")
-        row.cell("Control")
-        row.cell("Milk Yield")
-        row.cell("Total Yield")
-        row.cell("Fat")
-        row.cell("Protein")
-        row.cell("RCS")
-        row.cell("Urea")
-        row.cell("Dry Matter")
-        row.cell("Responsible Agent")
-        pdf.set_font("FreeSerif", "", 8)
-        for act in activities:
-            row = table.row()
-            row.cell(_date_range_cell(act.hasStartDatetime, act.hasEndDatetime))
-            row.cell(act.hasDaysInMilk or "—")
-            row.cell(act.hasLactationNumber or "—")
-            row.cell(act.hasControl or "—")
-            row.cell(_hr_cell(act.hasMilkYield))
-            row.cell(_hr_cell(act.hasTotalMilkYield))
-            row.cell(_hr_cell(act.hasFat))
-            row.cell(_hr_cell(act.hasProtein))
-            row.cell(_hr_cell(act.hasRCS))
-            row.cell(_hr_cell(act.hasUrea))
-            row.cell(_hr_cell(act.hasDryMatter))
-            row.cell(act.responsibleAgent or "—")
+        return number(float(value), 0)
+    except (TypeError, ValueError):
+        return plain(value) or DASH
 
 
-def _render_animal_activities(pdf: EX, activities: List[AnimalActivity], machine_names: dict, parcel_identifiers: dict):
-    lactating = [a for a in activities if a.is_lactating]
-    regular = [a for a in activities if not a.is_lactating]
-    title_by_id = {
-        a.id.split(":")[-1]: a.title for a in activities if a.id and a.title
-    }
+def _age(birthdate, today) -> str:
+    if not birthdate:
+        return ""
+    months = (today.year - birthdate.year) * 12 + today.month - birthdate.month - (today.day < birthdate.day)
+    if months < 0:
+        return ""
+    if months < 24:
+        return f"{months} months"
+    return f"{months // 12} years"
 
-    pdf.set_font("FreeSerif", "B", 11)
-    pdf.cell(0, 8, "Activities", ln=True)
-    _render_activities_table(pdf, regular, title_by_id, machine_names, parcel_identifiers)
 
-    pdf.ln(3)
-    pdf.set_font("FreeSerif", "B", 11)
-    pdf.cell(0, 8, "Milk Recording", ln=True)
-    _render_milk_metrics_table(pdf, lactating)
+def _animal_label(animal: Animal) -> str:
+    return plain(animal.name) or plain(animal.nationalID) or (animal.id or "").split(":")[-1]
+
+
+def _species_text(animal: Animal) -> str:
+    return " ".join(p for p in (plain(animal.breed), plain(animal.species).lower() if animal.breed else plain(animal.species)) if p)
 
 
 def create_pdf_from_animals(
@@ -311,214 +190,203 @@ def create_pdf_from_animals(
     parcel_identifiers: dict[str, str] = None,
     from_date=None,
     to_date=None,
+    herd_activities: List[AnimalActivity] = None,
+    parcel_id: str = None,
+    report_id: str = None,
 ):
-    """
-    Create PDF report from animal records
-    """
+    """The animal report: a herd on a parcel, or one animal, with their activities and milk recordings."""
     animal_activities_by_animal = animal_activities_by_animal or {}
     machine_names = machine_names or {}
-    parcel_identifiers = parcel_identifiers or {}
-    pdf = EX()
-    add_fonts(pdf)
-    pdf.set_auto_page_break(auto=True, margin=15)
+    herd_activities = herd_activities or []
+    now = dt.datetime.now(dt.timezone.utc)
+    single = len(animals) == 1
+
+    parcel_ids = {_animal_parcel_id(a) for a in animals if _animal_parcel_id(a)}
+    if not parcel_id and len(parcel_ids) == 1:
+        parcel_id = next(iter(parcel_ids))
+    ctx = load_parcel(parcel_id, token, geolocator, with_crops=False) if parcel_id else None
+    clock = ctx.clock if ctx else LocalTime()
+    today = clock.today()
+
+    def local(value):
+        return clock(value) if value else None
+
+    def machinery(refs) -> str:
+        names = []
+        for ref in refs or []:
+            m_id = (ref.get("@id") or "").split(":")[-1]
+            names.append(machine_names.get(m_id) or m_id)
+        return ", ".join(n for n in names if n)
+
+    label_of = {a.id: _animal_label(a) for a in animals}
+    activities, milk = [], []
+    for animal in animals:
+        for act in animal_activities_by_animal.get(animal.id, []):
+            (milk if act.is_lactating else activities).append((animal, act))
+    seen = {(act.id or "").split(":")[-1] for _, act in activities + milk}
+    herd = [act for act in herd_activities if not act.hasAnimal and (act.id or "").split(":")[-1] not in seen]
+
+    def start_key(item):
+        act = item[1] if isinstance(item, tuple) else item
+        return act.hasStartDatetime or dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+
+    activities.sort(key=start_key)
+    milk.sort(key=start_key)
+    herd.sort(key=start_key)
+
+    pdf = ReportPDF("Animal record" if single else "Animal report", report_id=report_id, created=today)
     pdf.add_page()
-
-    EX.ln(pdf)
-
-    pdf.set_font("FreeSerif", "B", 14)
-    pdf.cell(0, 10, f"Animal Data Report", ln=True, align="C")
-    pdf.set_font("FreeSerif", style="", size=9)
-    pdf.cell(
-        0,
-        7,
-        f"Data Generated - {datetime.now().strftime('%d/%m/%Y')}",
-        ln=True,
-        align="C",
-    )
-    period = _period_text(from_date, to_date)
-    if period:
-        pdf.cell(0, 7, f"Activities {period}", ln=True, align="C")
-    pdf.ln(5)
-
-    pdf.set_font("FreeSerif", "B", 12)
-    pdf.set_fill_color(240, 240, 240)
-
-    y_position = pdf.get_y()
-    line_end_x = pdf.w - pdf.l_margin - pdf.r_margin
-    pdf.line(pdf.l_margin, y_position, line_end_x, y_position)
-    pdf.ln(5)
-
-    if len(animals) == 1:
+    period = period_text(from_date, to_date, today=today)
+    if single:
         an = animals[0]
-        parcel_id = an.hasAgriParcel.id if an.hasAgriParcel else None
-        address = ""
-        farm = FarmInfo(description="", administrator="", vatID="", name="", municipality="", contactPerson="")
-        identifier = ""
-        if parcel_id:
-            parcel = parcel_id.split(":")[3]
-            if parcel:
-                parcel_data, farm, identifier = get_parcel_info(
-                    parcel_id.split(":")[-1], token, geolocator, identifier_flag=True
-                )
-                address = parcel_data.address
+        title = _animal_label(an) + (f" ({plain(an.nationalID)})" if an.nationalID and an.name else "")
+        subtitle = "  ·  ".join(p for p in (_species_text(an), ctx.subtitle if ctx else "") if p)
+        pdf.title_block(title, subtitle, [f"Activities: {period[0].lower()}{period[1:]}. Times are {clock.label}."])
+    else:
+        species = {}
+        for a in animals:
+            species[plain(a.species) or "Other"] = species.get(plain(a.species) or "Other", 0) + 1
+        title = ctx.title if ctx else "All animals"
+        pdf.title_block(title, ctx.subtitle if ctx else "", [f"Activities: {period[0].lower()}{period[1:]}. "
+                                                              f"Times are {clock.label}."])
 
-        pdf.set_font("FreeSerif", "B", 10)
-        pdf.cell(40, 8, "Created:")
-        pdf.set_font("FreeSerif", "", 10)
-        pdf.multi_cell(
-            0, 8, f"{an.dateCreated.strftime('%d/%m/%Y')}", ln=True, fill=True
-        )
+    # key figures
+    done_milk = [(a, m) for a, m in milk if not m.hasStartDatetime or m.hasStartDatetime <= now]
+    tiles = []
+    if single:
+        an = animals[0]
+        tiles.append(("Born", day(an.birthdate) if an.birthdate else DASH, _age(an.birthdate, today)))
+        tiles.append(("Sex", SEX.get(an.sex, "Not recorded"), "castrated" if an.isCastrated else ""))
+        if done_milk:
+            last = done_milk[-1][1]
+            tiles.append(("Lactation", _count_text(last.hasLactationNumber),
+                          f"{_count_text(last.hasDaysInMilk)} days in milk" if last.hasDaysInMilk else ""))
+            tiles.append(("Latest milk yield", f"{_value_text(last.hasMilkYield)} {unit_text(last.hasMilkYield.unit) if last.hasMilkYield else ''}".strip(),
+                          day(local(last.hasStartDatetime))))
+        else:
+            tiles.append(("Activities", str(len(activities)), period))
+    else:
+        tiles.append(("Animals", str(len(animals)), ", ".join(f"{n} {s.lower()}" for s, n in sorted(species.items(), key=lambda kv: -kv[1]))))
+        groups = {a.isMemberOfAnimalGroup.hasName for a in animals if a.isMemberOfAnimalGroup and a.isMemberOfAnimalGroup.hasName}
+        tiles.append(("Groups", str(len(groups)), ", ".join(sorted(groups))))
+        tiles.append(("Milk recordings", str(len(done_milk)),
+                      f"{len({a.id for a, _ in done_milk})} animals" if done_milk else ""))
+        yields = [_value(m.hasMilkYield) for _, m in done_milk if _value(m.hasMilkYield) is not None]
+        if yields:
+            unit = next(unit_text(m.hasMilkYield.unit) for _, m in done_milk if m.hasMilkYield)
+            tiles.append(("Average milk yield", f"{number(sum(yields) / len(yields))} {unit}", "over all recordings"))
+        else:
+            tiles.append(("Activities", str(len(activities) + len(herd)), "recorded in this period"))
+    pdf.key_figures(tiles)
 
-        pdf.set_font("FreeSerif", "B", 10)
-        pdf.cell(40, 8, "Parcel Location:")
-        pdf.set_font("FreeSerif", "", 10)
-        pdf.multi_cell(0, 8, address, ln=True, fill=True)
+    # chart: average milk yield per recording day (herd) or per recording (one animal)
+    by_day = {}
+    for _, m in done_milk:
+        value = _value(m.hasMilkYield)
+        if value is not None and m.hasStartDatetime:
+            by_day.setdefault(local(m.hasStartDatetime).date(), []).append(value)
+    if len(by_day) >= 3:
+        unit = next(unit_text(m.hasMilkYield.unit) for _, m in done_milk if m.hasMilkYield)
+        points = [(dt.datetime.combine(d, dt.time(12)), sum(v) / len(v)) for d, v in sorted(by_day.items())]
+        pdf.heading("Milk yield" if single else "Average milk yield per recording day", needs=64)
+        y = pdf.get_y()
+        pdf.image(line_chart(points, unit, kind="milk"), x=LEFT, y=y, w=CONTENT_WIDTH)
+        pdf.set_y(y + 52 + 5)
 
-        pdf.set_font("FreeSerif", "B", 10)
-        pdf.cell(40, 8, "Parcel Identifier:")
-        pdf.set_font("FreeSerif", "", 10)
-        pdf.multi_cell(0, 8, identifier, ln=True, fill=True)
+    if single:
+        an = animals[0]
+        facts = [
+            ("Name", plain(an.name)), ("Identification number", plain(an.nationalID)),
+            ("Species and breed", _species_text(an)), ("Group", plain(an.isMemberOfAnimalGroup.hasName)
+                                                       if an.isMemberOfAnimalGroup else ""),
+            ("Born", f"{day_long(an.birthdate)} ({_age(an.birthdate, today)})" if an.birthdate else ""),
+            ("Sex", SEX.get(an.sex, "") + (", castrated" if an.isCastrated and SEX.get(an.sex) else "")),
+            ("No longer on the farm since", day_long(an.invalidatedAtTime) if an.invalidatedAtTime else ""),
+            ("Notes", plain(an.description)),
+        ]
+        pdf.heading("The animal", needs=50)
+        top = pdf.get_y()
+        filled = [f for f in facts if f[1]]
+        half = (len(filled) + 1) // 2
+        pdf.set_y(max(pdf.facts(filled[:half], x=LEFT, y=top, w=86), pdf.facts(filled[half:], x=110, y=top, w=84)) + 3)
+    if ctx:
+        farm_and_parcel(pdf, ctx, heading="Where the animals are" if not single else "Where the animal is")
 
-        pdf.set_font("FreeSerif", "B", 10)
-        pdf.cell(
-            40,
-            8,
-            "Farm information:",
-        )
-        pdf.set_font("FreeSerif", "", 10)
-        farm_local = f"Name: {farm.name} | Municipality: {farm.municipality}"
-        pdf.multi_cell(0, 8, farm_local, ln=True, fill=True)
+    # the herd
+    if not single:
+        rows = []
+        for a in sorted(animals, key=lambda a: (plain(a.isMemberOfAnimalGroup.hasName) if a.isMemberOfAnimalGroup else "", _animal_label(a))):
+            rows.append([f"**{_animal_label(a)}**" + (f"\n{plain(a.nationalID)}" if a.nationalID and a.name else ""),
+                         _species_text(a) or DASH, SEX.get(a.sex, DASH) + (", castrated" if a.isCastrated and SEX.get(a.sex) else ""),
+                         (day(a.birthdate) + (f"\n{_age(a.birthdate, today)}" if _age(a.birthdate, today) else "")) if a.birthdate else DASH,
+                         plain(a.isMemberOfAnimalGroup.hasName) if a.isMemberOfAnimalGroup else DASH])
+        widths = (48, 44, 22, 28, 36)
+        pdf.section("Animals", "animals", f"{len(rows)} animals", needs=pdf.needs_for(rows, widths))
+        pdf.data_table(["Animal", "Species and breed", "Sex", "Born", "Group"], rows, widths,
+                       ("LEFT", "LEFT", "LEFT", "LEFT", "LEFT"))
 
-        pdf.set_font("FreeSerif", "B", 10)
-        pdf.cell(
-            40,
-            8,
-            "Animal:",
-        )
-        pdf.set_font("FreeSerif", "", 10)
-        pdf.multi_cell(
-            0,
-            8,
-            f"Name: {an.name}, Sex: {an.sex}, Birthdate {an.birthdate.strftime('%d/%m/%Y')}",
-            ln=True,
-            fill=True,
-        )
+    def activity_row(act, animal=None):
+        when = span(local(act.hasStartDatetime), local(act.hasEndDatetime), with_times=True)
+        if act.hasStartDatetime and act.hasStartDatetime > now:
+            when += "\nPlanned"
+        what = f"**{plain(act.title) or DASH}**" + (f"\n{plain(act.details)}" if act.details else "")
+        row = [when]
+        if animal is not None:
+            row.append(label_of.get(animal.id, DASH))
+        row += [what, machinery(act.usesAgriculturalMachinery) or DASH, plain(act.responsibleAgent) or DASH]
+        return row
 
-        pdf.set_font("FreeSerif", "B", 10)
-        pdf.cell(
-            40,
-            8,
-            "Species:",
-        )
-        pdf.set_font("FreeSerif", "", 10)
-        pdf.multi_cell(0, 8, an.species, ln=True, fill=True)
+    if herd:
+        rows = [activity_row(act) for act in herd]
+        widths = (28, 82, 30, 38)
+        pdf.section("Herd activities", "animals", f"{len(rows)} activities", needs=pdf.needs_for(rows, widths))
+        pdf.data_table(["Date and time", "Activity", "Machinery", "Done by"], rows, widths,
+                       ("LEFT", "LEFT", "LEFT", "LEFT"))
 
-        pdf.set_font("FreeSerif", "B", 10)
-        pdf.cell(
-            40,
-            8,
-            "Castrated:",
-        )
-        pdf.set_font("FreeSerif", "", 10)
-        pdf.multi_cell(0, 8, f"{an.isCastrated}", ln=True, fill=True)
+    rows = [activity_row(act, None if single else animal) for animal, act in activities]
+    widths = (28, 82, 30, 38) if single else (26, 28, 64, 26, 34)
+    headings = ["Date and time", "Activity", "Machinery", "Done by"] if single else \
+        ["Date and time", "Animal", "Activity", "Machinery", "Done by"]
+    pdf.section("Activities" if single else "Animal activities", "animals",
+                f"{len(rows)} activities" if rows else "", needs=pdf.needs_for(rows, widths))
+    if rows:
+        pdf.data_table(headings, rows, widths, ["LEFT"] * len(widths))
+    else:
+        pdf.nothing("No activities were recorded for " + ("this animal" if single else "these animals") + " in this period.")
 
-        pdf.set_font("FreeSerif", "B", 10)
-        pdf.cell(
-            40,
-            8,
-            "Invalidated:",
-        )
-        pdf.set_font("FreeSerif", "", 10)
-        pdf.multi_cell(
-            0,
-            8,
-            f"{an.invalidatedAtTime.strftime('%d/%m/%Y') if an.invalidatedAtTime else 'No'}",
-            ln=True,
-            fill=True,
-        )
+    rows = []
+    for animal, m in milk:
+        when = day(local(m.hasStartDatetime)) + ("\nPlanned" if m.hasStartDatetime and m.hasStartDatetime > now else "")
+        row = [when] if single else [when, label_of.get(animal.id, DASH)]
+        row += [_count_text(m.hasDaysInMilk) if m.hasDaysInMilk else DASH,
+                _count_text(m.hasLactationNumber) if m.hasLactationNumber else DASH,
+                f"**{_value_text(m.hasMilkYield, 1)}**" if m.hasMilkYield else DASH,
+                _value_text(m.hasFat, 2) if m.hasFat else DASH, _value_text(m.hasProtein, 2) if m.hasProtein else DASH,
+                _value_text(m.hasRCS, 0) if m.hasRCS else DASH, _value_text(m.hasUrea, 1) if m.hasUrea else DASH]
+        rows.append(row)
+    units = {}
+    for _, m in milk:
+        for key, field in (("yield", m.hasMilkYield), ("fat", m.hasFat), ("protein", m.hasProtein),
+                           ("cells", m.hasRCS), ("urea", m.hasUrea)):
+            if field and field.unit and key not in units:
+                units[key] = unit_text(field.unit).replace(" cells/", "/")
+    headings = (["Date"] if single else ["Date", "Animal"]) + [
+        "Days in milk", "Lactation", f"Milk ({units.get('yield', 'kg/day')})", f"Fat ({units.get('fat', '%')})",
+        f"Protein ({units.get('protein', '%')})", f"Cells ({units.get('cells', '×1000/mL')})",
+        f"Urea ({units.get('urea', 'mg/dL')})"]
+    widths = (26, 18, 18, 24, 18, 20, 30, 24) if single else (22, 28, 15, 16, 20, 15, 18, 26, 18)
+    pdf.section("Milk recording", "milk", f"{len(rows)} recordings" if rows else "", needs=pdf.needs_for(rows, widths))
+    if rows:
+        pdf.data_table(headings, rows, widths, ["LEFT"] * (1 if single else 2) + ["RIGHT"] * 7, font_size=8.4)
+        controls = sorted({plain(m.hasControl) for _, m in milk if m.hasControl})
+        if controls:
+            pdf.note("Recording method: " + "; ".join(controls) + ".")
+    else:
+        pdf.nothing("No milk recordings in this period.")
 
-        pdf.set_font("FreeSerif", "B", 10)
-        pdf.cell(
-            40,
-            8,
-            "Group Member:",
-        )
-        pdf.set_font("FreeSerif", "", 10)
-        pdf.multi_cell(
-            0,
-            8,
-            f"{an.isMemberOfAnimalGroup.hasName if an.isMemberOfAnimalGroup else 'No'}",
-            ln=True,
-            fill=True,
-        )
-
-        pdf.ln(4)
-        pdf.set_font("FreeSerif", "B", 12)
-        pdf.cell(0, 8, "Animal Activities:", ln=True)
-        _render_animal_activities(pdf, animal_activities_by_animal.get(an.id, []), machine_names, parcel_identifiers)
-
-    if len(animals) > 1:
-        animals.sort(key=lambda x: x.dateCreated)
-        pdf.set_fill_color(0, 255, 255)
-        with pdf.table(text_align="CENTER", padding=0.5) as table:
-            row = table.row()
-            pdf.set_font("FreeSerif", "B", 10)
-            row.cell("Date")
-            row.cell("Animal")
-            row.cell("Description")
-            row.cell("Parcel")
-            row.cell("Parcel Identifier")
-            row.cell("Species")
-            row.cell("Sex")
-            row.cell("Birthdate")
-            row.cell("Invalidated")
-            row.cell("Group Member")
-            pdf.set_fill_color(255, 255, 240)
-            pdf.set_font("FreeSerif", "", 9)
-            for animal in animals:
-                row = table.row()
-                row.cell(animal.dateCreated.strftime("%d/%m/%Y"))
-                row.cell(animal.name)
-                row.cell(animal.description)
-
-                address = ""
-                identifier = ""
-                parcel_id = animal.hasAgriParcel.id if animal.hasAgriParcel else None
-                if parcel_id:
-                    parcel = parcel_id.split(":")[3]
-                    if parcel:
-                        parcel_data, _, identifier = get_parcel_info(
-                            parcel_id.split(":")[-1],
-                            token,
-                            geolocator,
-                            identifier_flag=True,
-                        )
-                        address = parcel_data.address
-
-                row.cell(address)
-                row.cell(identifier)
-                row.cell(animal.species)
-                row.cell(
-                    f"{'Male' if animal.sex == 0 else 'Female'} | Castrated: {animal.isCastrated}",
-                )
-                row.cell(animal.birthdate.strftime("%d/%m/%Y"))
-                row.cell(
-                    f"{animal.invalidatedAtTime if animal.invalidatedAtTime else 'N/A'}"
-                )
-                row.cell(
-                    f"{animal.isMemberOfAnimalGroup.hasName if animal.isMemberOfAnimalGroup else 'N/A'}"
-                )
-                pdf.ln(10)
-
-        pdf.ln(6)
-        pdf.set_font("FreeSerif", "B", 14)
-        pdf.cell(0, 10, "Animal Activities", ln=True)
-        for animal in animals:
-            pdf.set_font("FreeSerif", "B", 11)
-            pdf.cell(0, 8, f"{animal.name or animal.id}:", ln=True)
-            _render_animal_activities(pdf, animal_activities_by_animal.get(animal.id, []), machine_names, parcel_identifiers)
-            pdf.ln(3)
-
+    pdf.ln(3)
+    pdf.paragraph("About this report: it lists what was recorded in OpenAgri's farm calendar. Check the records "
+                  "with the people who did the work before relying on them.", size=7.6, color=(80, 91, 102))
     return pdf
 
 
@@ -613,13 +481,33 @@ def process_animal_data(
                     logger.error(f"Error parsing an animal activity for animal {an.id}: {e}")
             animal_activities_by_animal[an.id] = parsed_activities
 
+    herd_activities = []
+    if parcel_filter and not farm_animal_id and animals and settings.REPORTING_USING_GATEKEEPER:
+        # Activities for the whole herd (no single animal), e.g. a vet visit, are recorded on the parcel.
+        herd_params = {"format": "json", "parcel": parcel_filter}
+        decode_dates_filters(herd_params, from_date, to_date)
+        found = make_get_request(
+            url=f'{settings.REPORTING_FARMCALENDAR_BASE_URL}{settings.REPORTING_FARMCALENDAR_URLS["animal_activities"]}',
+            token=token,
+            params=herd_params,
+        )
+        for item in found if isinstance(found, list) else []:
+            if isinstance(item, dict) and not item.get("hasAnimal"):
+                try:
+                    herd_activities.append(AnimalActivity.model_validate(item))
+                except Exception as e:
+                    logger.error(f"Error parsing a herd activity: {e}")
+    animal_activities_by_animal["__herd__"] = herd_activities
+
     machine_names = _collect_machine_names(animal_activities_by_animal, token)
+    del animal_activities_by_animal["__herd__"]
     parcel_identifiers = _collect_parcel_identifiers(animal_activities_by_animal, token)
 
     try:
         anima_pdf = create_pdf_from_animals(
             animals, token, animal_activities_by_animal, machine_names, parcel_identifiers,
-            from_date=from_date, to_date=to_date,
+            from_date=from_date, to_date=to_date, herd_activities=herd_activities,
+            parcel_id=parcel_filter, report_id=pdf_file_name.split("/")[-1],
         )
     except Exception as e:
         raise HTTPException(
