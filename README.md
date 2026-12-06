@@ -43,12 +43,22 @@ There are two ways to install this service, via docker or directly from source.
 
 <h3> Deploying from source </h3>
 
-When deploying from source, use python 3:12.\
+When deploying from source, use python 3.12.\
 Also, you should use a [venv](https://peps.python.org/pep-0405/) when doing this.
 
 A list of libraries that are required for this service is present in the "requirements.txt" file.\
 This service uses FastAPI as a web framework to serve APIs, alembic for database migrations, fpdf2 for\
 .pdf generation, sqlalchemy for database ORM mapping and pytest for testing purposes.
+
+The service reads its settings from environment variables only (it does not load a `.env` file itself), so export
+the variables listed under Configuration below first. `alembic.ini` holds placeholders
+(`postgresql://PGU:PGP@PGH:PGO/PGD`) that `entrypoint.sh` fills in from the `REPORTING_POSTGRES_*` variables; when
+running by hand, set `sqlalchemy.url` to your database. Then, from the repository root, do what `entrypoint.sh` does:
+
+```shell
+alembic upgrade head
+uvicorn --host 0.0.0.0 --port 8009 --app-dir=app main:app
+```
 
 <h3> Pre commit hook </h3>
 
@@ -65,16 +75,37 @@ When pre-commit enabled and installed, after every commit ruff and black formatt
 will be activated to resolve formatting of python files.
 <h3> Deploying via docker </h3>
 
-After installing <code> docker </code> you can run the following commands to run the application:
+After installing <code> docker </code>, copy `.env.example` to `.env` and fill in the values (see Configuration
+below; `compose.yaml` takes its settings from `.env`). Then you can run the following commands to run the application:
 
 ```
 docker compose build
 docker compose up
 ```
 
-The application will be served on http://127.0.0.1:8009 (I.E. typing localhost/docs in your browser will load the swagger documentation)
+The application will be served on http://127.0.0.1:8009 (the `REPORTING_SERVICE_PORT` from `.env`; I.E. typing localhost:8009/docs in your browser will load the swagger documentation)
 
 Full list of APIs available you can check [here](https://editor.swagger.io/?url=https://gist.githubusercontent.com/JoleVLF/7f5771b23a44e508b82e47d5fafd9f9c/raw/)
+
+<h3> Configuration </h3>
+
+Settings come from environment variables (`app/core/config.py`); `.env.example` lists the ones to set.
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `REPORTING_POSTGRES_USER`, `REPORTING_POSTGRES_PASSWORD`, `REPORTING_POSTGRES_DB`, `REPORTING_POSTGRES_HOST`, `REPORTING_POSTGRES_PORT` | required | PostgreSQL connection. With `compose.yaml` the host is the `reportingdb` service, which listens on `REPORTING_POSTGRES_PORT`. |
+| `JWT_SIGNING_KEY` | required | Key that signs the service's own login tokens (used when Gatekeeper is off). |
+| `JWT_ACCESS_TOKEN_EXPIRATION_TIME` | required | Lifetime of those tokens, in minutes. |
+| `REPORTING_SERVICE_NAME`, `REPORTING_SERVICE_PORT` | required | The port the service listens on (and compose publishes). Both are registered in Gatekeeper as `http://<name>:<port>/`. |
+| `REPORTING_USING_GATEKEEPER` | `True` | `True`: tokens are checked by Gatekeeper, the report endpoints are registered there at start-up and data is read from Farm Calendar through Gatekeeper's proxy. `False`: the service's own users (`/api/v1/user/register/`, `/api/v1/login/access-token/`); report data must then be uploaded as `data`, and the field notebook is not available. |
+| `REPORTING_GATEKEEPER_BASE_URL`, `REPORTING_GATEKEEPER_USERNAME`, `REPORTING_GATEKEEPER_PASSWORD` | required | Gatekeeper address (ending in `/`) and the account the service registers its endpoints with. |
+| `REPORTING_BACKEND_CORS_ORIGINS` | required | Allowed CORS origins (the example uses `["*"]`). |
+| `ENABLE_STRESS_TEST_NOTIFICATIONS`, `STRESS_TEST_CALLBACK_URL` | `False`, none | When both are set, the service POSTs `{"uuid": ..., "status": "ready"}` to the URL each time a PDF is ready. `compose.yaml` does not pass them to the container. |
+
+Settings with defaults that `.env.example` leaves out: `REPORTING_FARMCALENDAR_BASE_URL`
+(`api/proxy/farmcalendar/api/v1`, added to the Gatekeeper address), `REPORTING_OSM_TILE_URL` and
+`REPORTING_OSM_USER_AGENT` (map tiles), and `PDF_DIRECTORY` (`user_reports/`, where PDFs are written).
+
 # Documentation
 
 Reports are made in the background: each POST answers with the report's `uuid` straight away, and
@@ -116,7 +147,7 @@ the PDF is then fetched with the GET endpoint below.
 ## Request Params
 
 ### irrigation_id
-- **Type**: `uudi str`
+- **Type**: `uuid str`
 - **Description**:  ID of irrigation operation for which PDF is generated (optional)
 
 ### data
@@ -129,7 +160,7 @@ the PDF is then fetched with the GET endpoint below.
 
 - ### to_date
 - **Type**: `date`
-- **Description**:  AOptional date filter (until which data is filtered)
+- **Description**:  Optional date filter (until which data is filtered)
 
 - ### parcel_id
 - **Type**: `str`
@@ -153,16 +184,16 @@ Response is uuid of generated PDF file.
   (**Compost Operation** _calendar_activity_type_ is used to get all Compost Operations)
 
 ### operation_id
-- **Type**: `uudi str`
+- **Type**: `uuid str`
 - **Description**:  ID of operation for which PDF is generated (optional)
 
 - ### from_date
 - **Type**: `date`
-- **Description**:  Optional date filter (from which data is filtered). If operation_id provided not used.
+- **Description**:  Optional date filter (from which data is filtered). With operation_id it filters that operation's observations and nested operations.
 
 - ### to_date
 - **Type**: `date`
-- **Description**:  Optional date filter (until which data is filtered). If operation_id provided not used.
+- **Description**:  Optional date filter (until which data is filtered). With operation_id it filters that operation's observations and nested operations.
 
 - ### parcel_id
 - **Type**: `str`
@@ -184,6 +215,7 @@ Compost and Irrigation Report APIs can be used with and without Gatekeeper suppo
 If Gatekeeper is used, data file param can be ignored.
 When service is run without Gatekeeper data must be provided in .json file format.
 
+<h3>POST</h3>
 
 ```shell
 
@@ -194,8 +226,8 @@ When service is run without Gatekeeper data must be provided in .json file forma
 ## Request Params
 
 ### farm_animal_id
-- **Type**: `uudi str`
-- **Description**:  ID of FarmAnimal record for which PDF is generated (optional)
+- **Type**: `uuid str`
+- **Description**:  ID of FarmAnimal record for which PDF is generated (optional). When a parcel is also given, the animal must be on that parcel, otherwise the report fails with 422.
 
 ### animal_group
 - **Type**: `Optional[str]`
@@ -207,7 +239,7 @@ When service is run without Gatekeeper data must be provided in .json file forma
 
 ### parcel
 - **Type**: `Optional[UUID4]`
-- **Description**: A unique identifier for a parcel, represented as a UUID4. This is an optional field that can be left empty if not required.
+- **Description**: A unique identifier for a parcel, represented as a UUID4. This is an optional field that can be left empty if not required. Same filter as `parcel_id`; `parcel_id` wins when both are given.
 
 ### status
 - **Type**: `Optional[int]`
@@ -215,15 +247,15 @@ When service is run without Gatekeeper data must be provided in .json file forma
 
 - ### from_date
 - **Type**: `date`
-- **Description**:  Optional date filter (from which data is filtered)
+- **Description**:  Optional date filter; limits the animals' activities in the report (not the list of animals).
 
 - ### to_date
 - **Type**: `date`
-- **Description**:  AOptional date filter (until which data is filtered)
+- **Description**:  Optional date filter; limits the animals' activities in the report (not the list of animals).
 
 - ### parcel_id
 - **Type**: `str`
-- **Description**:  Optional parcel filter.
+- **Description**:  Optional parcel filter. Only animals on this parcel are reported, also for `farm_animal_id` and an uploaded `data` file.
 
 ### data
 - **Type**: `UploadFile`
@@ -233,7 +265,7 @@ The Animal Report API can be used with or without Gatekeeper support:
 
 With Gatekeeper: The data file parameter can be ignored.
 Without Gatekeeper: Data must be provided in JSON file format.
-If no data file is provided and Gatekeeper is not enabled, the API fetches data from an external Farm Calendar service. The request is made with the provided filters, and the system retrieves the necessary animal data.
+If no data file is provided and Gatekeeper is enabled, the API fetches data from the Farm Calendar service through Gatekeeper. The request is made with the provided filters, and the system retrieves the necessary animal data.
 
 If a valid JSON file is uploaded, the API processes the data directly to generate the report
 
@@ -250,7 +282,7 @@ Response is uuid of generated PDF file.
 ## Request Params
 
 ### pesticide_id
-- **Type**: `uudi str`
+- **Type**: `uuid str`
 - **Description**:  ID of Pesticide operation for which PDF is generated (optional)
 
 ### data
@@ -263,7 +295,7 @@ Response is uuid of generated PDF file.
 
 - ### to_date
 - **Type**: `date`
-- **Description**:  AOptional date filter (until which data is filtered)
+- **Description**:  Optional date filter (until which data is filtered)
 
 - ### parcel_id
 - **Type**: `str`
@@ -283,7 +315,7 @@ Response is uuid of generated PDF file.
 ## Request Params
 
 ### fertilization_id
-- **Type**: `uudi str`
+- **Type**: `uuid str`
 - **Description**:  ID of fert operation for which PDF is generated (optional)
 
 ### data
@@ -296,7 +328,7 @@ Response is uuid of generated PDF file.
 
 - ### to_date
 - **Type**: `date`
-- **Description**:  AOptional date filter (until which data is filtered)
+- **Description**:  Optional date filter (until which data is filtered)
 
 - ### parcel_id
 - **Type**: `str`
@@ -357,7 +389,7 @@ and is retrieved via a dedicated unauthenticated GET endpoint (see below).
 ### parcel_lat
 - **Type**: `float`
 - **Description**: Parcel latitude. When both `parcel_lat` and `parcel_lng` are
-  provided, a Sentinel-2 satellite tile is embedded in the report (network permitting).
+  provided, an OpenStreetMap map centred on that point, with a pin, is embedded in the report (network permitting).
 
 ### parcel_lng
 - **Type**: `float`
@@ -411,7 +443,7 @@ python3 scripts/report_client.py --type standalone-observation \
 /api/v1/openagri-report/field-notebook/
 ```
 
-Generates a unified Field Notebook PDF aligned with European Field Notebook (farm diary) requirements. The report combines farm/parcel information, a forecasting pest-risk summary, and all agronomic activities (pest treatment, fertilization, irrigation) plus crop data and observations, in chronological order.
+Generates a unified Field Notebook PDF aligned with European Field Notebook (farm diary) requirements. The report combines farm/parcel information, the crop season (start and end of cultivation, planting, harvest), and all agronomic activities (pest treatment, fertilization, irrigation) plus observations, in chronological order.
 
 **Requires Gatekeeper mode.** Data is fetched from Farm Calendar via the proxy; requests without Gatekeeper enabled return HTTP 400.
 
@@ -431,23 +463,23 @@ Generates a unified Field Notebook PDF aligned with European Field Notebook (far
 
 ### include_irrigation
 - **Type**: `bool`
-- **Description**: Include the Irrigation Activities section. Defaults to `true`.
+- **Description**: Include the Irrigation section. Defaults to `true`.
 
 ### include_fertilization
 - **Type**: `bool`
-- **Description**: Include the Fertilization Activities section. Defaults to `true`.
+- **Description**: Include the Fertilisation section. Defaults to `true`.
 
 ### include_pesticides
 - **Type**: `bool`
-- **Description**: Include the Pest Treatment Activities section. Defaults to `true`.
+- **Description**: Include the Crop protection section. Defaults to `true`.
 
 ### include_observations
 - **Type**: `bool`
-- **Description**: Include the Crop Data & Observations section. Defaults to `true`.
+- **Description**: Include the Observations section. Defaults to `true`.
 
 ### certification
 - **Type**: `QualityCertification` (optional request body)
-- **Description**: Optional quality certification details rendered in the observations section. Fields (all optional): `cert_type`, `cert_number`, `cert_issuing_body`, `cert_issue_date`, `cert_expiry_date`, `cert_notes`.
+- **Description**: Optional quality certification details, rendered in their own Quality certification section. Fields (all optional): `cert_type`, `cert_number`, `cert_issuing_body`, `cert_issue_date`, `cert_expiry_date`, `cert_notes`.
 
 ## Response
 
