@@ -85,7 +85,7 @@ docker compose up
 
 The application will be served on http://127.0.0.1:8009 (the `REPORTING_SERVICE_PORT` from `.env`; I.E. typing localhost:8009/docs in your browser will load the swagger documentation)
 
-Full list of APIs available you can check [here](https://editor.swagger.io/?url=https://gist.githubusercontent.com/JoleVLF/7f5771b23a44e508b82e47d5fafd9f9c/raw/)
+The full, current list of APIs is at `/docs` of a running service (for example http://127.0.0.1:8009/docs; the specification is at `/api/v1/openapi.json`)
 
 <h3> Configuration </h3>
 
