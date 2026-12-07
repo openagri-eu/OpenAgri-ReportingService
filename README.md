@@ -62,9 +62,10 @@ uvicorn --host 0.0.0.0 --port 8009 --app-dir=app main:app
 
 <h3> Pre commit hook </h3>
 
-When working with repo after "requirements.txt" is installed \
+When working on the code, install the developer tools as well (inside an activated venv); they are kept
+out of `requirements.txt`, so the service's image doesn't carry them:
 ```shell
-pip install -r requirements.txt (inside activated venv)
+pip install -r requirements.txt -r requirements-dev.txt
 ```
 run:
 ```shell

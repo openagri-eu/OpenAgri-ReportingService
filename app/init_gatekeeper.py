@@ -3,7 +3,6 @@ import json
 import requests
 import logging
 
-from fastapi import APIRouter
 from core.config import settings
 from api.api_v1.endpoints import report
 
@@ -24,10 +23,10 @@ def register_apis_to_gatekeeper():
     access = temp["access"]
     refresh = temp["refresh"]
 
-    # Registration  of APIs
-    apis_to_register = APIRouter()
-    apis_to_register.include_router(report.router, prefix="/openagri-report")
-    for api in apis_to_register.routes:
+    # Registration of APIs: every route of the report router, under its prefix. The routes are read from the
+    # router itself, because FastAPI 0.13x and later no longer copies routes into a router that includes them.
+    apis_to_register = [("/openagri-report" + route.path, route.methods) for route in report.router.routes]
+    for path, methods in apis_to_register:
         api_response = None
         try:
             json_data = {
@@ -35,8 +34,8 @@ def register_apis_to_gatekeeper():
                     settings.REPORTING_SERVICE_NAME, settings.REPORTING_SERVICE_PORT
                 ),
                 "service_name": settings.REPORTING_SERVICE_NAME,
-                "endpoint": f"api/v1/{api.path.strip('/')}",
-                "methods": list(api.methods),
+                "endpoint": f"api/v1/{path.strip('/')}",
+                "methods": list(methods),
             }
             logger.info("Port registered: %s", settings.REPORTING_SERVICE_PORT)
             api_response = requests.post(
@@ -54,7 +53,7 @@ def register_apis_to_gatekeeper():
 
         if str(api_response.status_code)[0] != "2":
             logger.info(
-                f"API api/v1/{api.path.strip('/')} failed with registration to gatekeeper"
+                f"API api/v1/{path.strip('/')} failed with registration to gatekeeper"
             )
 
     requests.post(
