@@ -493,7 +493,9 @@ Pytest can be run on the same machine the service has been deployed to by moving
 pytest
 ```
 
-This will run all tests and return success values for each api tested in the terminal.
+This will run all tests and return success values for each api tested in the terminal. `ruff check .` (from the
+repository root) checks the code with the rules in `ruff.toml`; GitHub runs both on every push and pull request
+(`.github/workflows/tests.yml`).
 
 <h3>These tests will NOT result in generated .pdf files.</h3>
 
@@ -506,7 +508,7 @@ You can find working examples for animal, irrigation, compost, pesticides, ferti
 
 We welcome first-time contributions!
 
-See our [Contributing Guide](CONTRIBUTE.md)
+See our [Contributing Guide](CONTRIBUTING.md). Please report security problems privately, as described in [SECURITY.md](SECURITY.md), and follow the [code of conduct](CODE_OF_CONDUCT.md).
 
 You can also open an issue to discuss ideas.
 

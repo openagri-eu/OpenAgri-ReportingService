@@ -88,6 +88,7 @@ def generate_report(
                 headers=headers,
                 files=files,
                 data=form_fields or None,
+                timeout=60,
             )
             response.raise_for_status()  # Raises an exception for 4XX/5XX errors
 
@@ -132,7 +133,7 @@ def download_pdf(
     for attempt in range(MAX_RETRIES):
         try:
             print(f"   Attempt {attempt + 1}/{MAX_RETRIES}... ", end="", flush=True)
-            response = requests.get(pdf_url, headers=headers)
+            response = requests.get(pdf_url, headers=headers, timeout=60)
 
             if response.status_code == 202:
                 print(f"PDF is still being generated. Retrying in {RETRY_DELAY_SECONDS}s...")
