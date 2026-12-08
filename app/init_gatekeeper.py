@@ -1,9 +1,9 @@
-import json
-
-import requests
 import logging
 
-from core.config import settings
+import requests
+from requests import RequestException
+
+from core.config import GATEKEEPER_TIMEOUT_SECONDS, settings
 from api.api_v1.endpoints import report
 
 
@@ -11,53 +11,79 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-def register_apis_to_gatekeeper():
-    at = requests.post(
-        url=settings.REPORTING_GATEKEEPER_BASE_URL + "api/login/",
-        json={
-            "username": "{}".format(settings.REPORTING_GATEKEEPER_USERNAME),
-            "password": "{}".format(settings.REPORTING_GATEKEEPER_PASSWORD),
-        },
-    )
-    temp = at.json()
-    access = temp["access"]
-    refresh = temp["refresh"]
+def endpoints_to_register():
+    # Every route of the report router, under its prefix. The routes are read from the router itself, because
+    # FastAPI 0.13x and later no longer copies routes into a router that includes them.
+    return [("/openagri-report" + route.path, route.methods) for route in report.router.routes]
 
-    # Registration of APIs: every route of the report router, under its prefix. The routes are read from the
-    # router itself, because FastAPI 0.13x and later no longer copies routes into a router that includes them.
-    apis_to_register = [("/openagri-report" + route.path, route.methods) for route in report.router.routes]
-    for path, methods in apis_to_register:
-        api_response = None
+
+def _logout(refresh: str) -> None:
+    try:
+        requests.post(
+            url=settings.REPORTING_GATEKEEPER_BASE_URL + "api/logout/",
+            json={"refresh": refresh},
+            timeout=GATEKEEPER_TIMEOUT_SECONDS,
+        )
+    except RequestException:
+        logger.warning("Couldn't sign out of GateKeeper after registering the endpoints.", exc_info=True)
+
+
+def register_apis_to_gatekeeper():
+    try:
+        at = requests.post(
+            url=settings.REPORTING_GATEKEEPER_BASE_URL + "api/login/",
+            json={
+                "username": "{}".format(settings.REPORTING_GATEKEEPER_USERNAME),
+                "password": "{}".format(settings.REPORTING_GATEKEEPER_PASSWORD),
+            },
+            timeout=GATEKEEPER_TIMEOUT_SECONDS,
+        )
+    except RequestException:
+        logger.exception("Couldn't reach GateKeeper at %s, so the endpoints are not registered there.",
+                         settings.REPORTING_GATEKEEPER_BASE_URL)
+        return
+
+    try:
+        tokens = at.json()
+    except ValueError:
+        tokens = None
+    if not isinstance(tokens, dict) or "access" not in tokens or "refresh" not in tokens:
+        logger.error("GateKeeper refused to sign in %s (HTTP %s), so the endpoints are not registered there. "
+                     "Check REPORTING_GATEKEEPER_USERNAME and REPORTING_GATEKEEPER_PASSWORD.",
+                     settings.REPORTING_GATEKEEPER_USERNAME, at.status_code)
+        return
+
+    endpoints = endpoints_to_register()
+    registered = 0
+    for path, methods in endpoints:
+        endpoint = f"api/v1/{path.strip('/')}"
         try:
-            json_data = {
-                "base_url": "http://{}:{}/".format(
-                    settings.REPORTING_SERVICE_NAME, settings.REPORTING_SERVICE_PORT
-                ),
-                "service_name": settings.REPORTING_SERVICE_NAME,
-                "endpoint": f"api/v1/{path.strip('/')}",
-                "methods": list(methods),
-            }
-            logger.info("Port registered: %s", settings.REPORTING_SERVICE_PORT)
             api_response = requests.post(
                 url=settings.REPORTING_GATEKEEPER_BASE_URL + "api/register_service/",
                 headers={
                     "Content-Type": "application/json",
-                    "Authorization": "Bearer {}".format(access),
+                    "Authorization": "Bearer {}".format(tokens["access"]),
                 },
-                json=json_data,
+                json={
+                    "base_url": "http://{}:{}/".format(
+                        settings.REPORTING_SERVICE_NAME, settings.REPORTING_SERVICE_PORT
+                    ),
+                    "service_name": settings.REPORTING_SERVICE_NAME,
+                    "endpoint": endpoint,
+                    "methods": list(methods),
+                },
+                timeout=GATEKEEPER_TIMEOUT_SECONDS,
             )
-
-        except Exception as e:
-            logger.info(f"Failed to register API to gatekeeper. {e}")
+        except RequestException:
+            logger.exception("Lost GateKeeper while registering %s; %s of %s endpoints were registered.",
+                             endpoint, registered, len(endpoints))
             return
 
-        if str(api_response.status_code)[0] != "2":
-            logger.info(
-                f"API api/v1/{path.strip('/')} failed with registration to gatekeeper"
-            )
+        if 200 <= api_response.status_code < 300:
+            registered += 1
+        else:
+            logger.warning("GateKeeper refused to register %s (HTTP %s).", endpoint, api_response.status_code)
 
-    requests.post(
-        url=settings.REPORTING_GATEKEEPER_BASE_URL + "api/logout/",
-        json={"refresh": refresh},
-    )
-    return
+    logger.info("Registered %s of %s endpoints with GateKeeper (port %s).", registered, len(endpoints),
+                settings.REPORTING_SERVICE_PORT)
+    _logout(tokens["refresh"])

@@ -6,7 +6,7 @@ from typing import List, Union
 from fastapi import HTTPException
 
 from core import settings
-from utils import decode_dates_filters, get_parcel_info, notify_stress_test_callback
+from utils import decode_dates_filters, notify_stress_test_callback
 from schemas.animals import *
 import datetime as dt
 from utils.farm_calendar_report import geolocator
@@ -29,8 +29,8 @@ def parse_animal_data(data: Union[List[dict], str]) -> Optional[List[Animal]]:
     try:
         res = [Animal.model_validate(item) for item in data]
         return res
-    except Exception as e:
-        logger.error(f"Error parsing animal data: {e}")
+    except Exception:
+        logger.exception("Error parsing animal data")
         return None
 
 
@@ -114,28 +114,6 @@ def _collect_machine_names(animal_activities_by_animal: dict, token: dict[str, s
     return machine_names
 
 
-def _collect_parcel_identifiers(animal_activities_by_animal: dict, token: dict[str, str]) -> dict[str, str]:
-    """Resolve every distinct parcel id referenced across all fetched activities, once each."""
-    parcel_identifiers: dict[str, str] = {}
-    if not settings.REPORTING_USING_GATEKEEPER:
-        return parcel_identifiers
-    parcel_ids = set()
-    for acts in animal_activities_by_animal.values():
-        for act in acts:
-            p_id = ((act.hasAgriParcel or {}).get("@id") or "").split(":")[-1]
-            if p_id:
-                parcel_ids.add(p_id)
-    for p_id in parcel_ids:
-        try:
-            _, _, identifier = get_parcel_info(p_id, token, geolocator, identifier_flag=True)
-        except Exception as e:
-            logger.error(f"Error fetching parcel info for {p_id}: {e}")
-            identifier = None
-        if identifier:
-            parcel_identifiers[p_id] = identifier
-    return parcel_identifiers
-
-
 SEX = {1: "Female", 2: "Male"}
 
 
@@ -187,7 +165,6 @@ def create_pdf_from_animals(
     token: dict[str, str],
     animal_activities_by_animal: dict[str, List[AnimalActivity]] = None,
     machine_names: dict[str, str] = None,
-    parcel_identifiers: dict[str, str] = None,
     from_date=None,
     to_date=None,
     herd_activities: List[AnimalActivity] = None,
@@ -477,8 +454,8 @@ def process_animal_data(
             for item in raw_activities:
                 try:
                     parsed_activities.append(AnimalActivity.model_validate(item))
-                except Exception as e:
-                    logger.error(f"Error parsing an animal activity for animal {an.id}: {e}")
+                except Exception:
+                    logger.exception(f"Error parsing an animal activity for animal {an.id}")
             animal_activities_by_animal[an.id] = parsed_activities
 
     herd_activities = []
@@ -495,17 +472,16 @@ def process_animal_data(
             if isinstance(item, dict) and not item.get("hasAnimal"):
                 try:
                     herd_activities.append(AnimalActivity.model_validate(item))
-                except Exception as e:
-                    logger.error(f"Error parsing a herd activity: {e}")
+                except Exception:
+                    logger.exception("Error parsing a herd activity")
     animal_activities_by_animal["__herd__"] = herd_activities
 
     machine_names = _collect_machine_names(animal_activities_by_animal, token)
     del animal_activities_by_animal["__herd__"]
-    parcel_identifiers = _collect_parcel_identifiers(animal_activities_by_animal, token)
 
     try:
         anima_pdf = create_pdf_from_animals(
-            animals, token, animal_activities_by_animal, machine_names, parcel_identifiers,
+            animals, token, animal_activities_by_animal, machine_names,
             from_date=from_date, to_date=to_date, herd_activities=herd_activities,
             parcel_id=parcel_filter, report_id=pdf_file_name.split("/")[-1],
         )

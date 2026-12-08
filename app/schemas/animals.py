@@ -2,8 +2,6 @@ from datetime import datetime
 from typing import List, Optional, Union
 from pydantic import BaseModel, Field
 
-from schemas.compost import HasResult
-
 
 class AnimalGroup(BaseModel):
     hasName: Optional[str] = None

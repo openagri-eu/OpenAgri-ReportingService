@@ -47,11 +47,11 @@ def parse_irrig_fert_operations(
         else:
             return [CropProtectionOperation.model_validate(item) for item in data]
     except Exception as e:
-        logger.error(f"Error parsing irrigation/fertilization operations: {e}")
+        logger.exception("Error parsing irrigation/fertilization operations")
         raise HTTPException(
             status_code=400,
             detail=f"Reporting service failed during PDF generation. File is not correct JSON. {e}",
-        )
+        ) from e
 
 
 def _water_m3(value, unit, hectares) -> tuple[Optional[float], Optional[float]]:
@@ -403,7 +403,7 @@ def process_irrigation_fertilization_data(
             single_record=bool(operation_id),
         )
     except Exception as e:
-        logger.exception(f"PDF generation of the {kind} report failed: {e}")
+        logger.exception(f"PDF generation of the {kind} report failed")
         raise HTTPException(
             status_code=500, detail=f"PDF generation of the {kind} report failed."
         ) from e

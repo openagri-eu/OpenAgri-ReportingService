@@ -8,7 +8,7 @@ from init_gatekeeper import register_apis_to_gatekeeper
 
 
 @asynccontextmanager
-async def lifespan(fa: FastAPI):
+async def lifespan(_app: FastAPI):
     if settings.REPORTING_USING_GATEKEEPER:
         register_apis_to_gatekeeper()
     yield

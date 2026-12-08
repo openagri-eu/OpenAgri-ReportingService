@@ -446,26 +446,26 @@ def process_field_notebook_data(
 
     try:
         irrigation_ops = [IrrigationOperation.model_validate(item) for item in raw_irrigations]
-    except Exception as e:
-        logger.error(f"Error parsing irrigation operations: {e}")
+    except Exception:
+        logger.exception("Error parsing irrigation operations")
         irrigation_ops = []
 
     try:
         fertilization_ops = [FertilizationOperation.model_validate(item) for item in raw_fertilizations]
-    except Exception as e:
-        logger.error(f"Error parsing fertilization operations: {e}")
+    except Exception:
+        logger.exception("Error parsing fertilization operations")
         fertilization_ops = []
 
     try:
         pesticide_ops = [CropProtectionOperation.model_validate(item) for item in raw_pesticides]
-    except Exception as e:
-        logger.error(f"Error parsing pesticide operations: {e}")
+    except Exception:
+        logger.exception("Error parsing pesticide operations")
         pesticide_ops = []
 
     try:
         observations = [CropObservation.model_validate(item) for item in raw_observations]
-    except Exception as e:
-        logger.error(f"Error parsing observations: {e}")
+    except Exception:
+        logger.exception("Error parsing observations")
         observations = []
 
     try:
@@ -492,11 +492,11 @@ def process_field_notebook_data(
             report_id=pdf_file_name.split("/")[-1],
         )
     except Exception as e:
-        logger.exception(f"Field Notebook PDF generation failed: {e}")
+        logger.exception("Field Notebook PDF generation failed")
         raise HTTPException(
             status_code=400,
             detail=f"Field Notebook PDF generation failed: {e}",
-        )
+        ) from e
 
     pdf_dir = f"{settings.PDF_DIRECTORY}{pdf_file_name}"
     os.makedirs(os.path.dirname(f"{pdf_dir}.pdf"), exist_ok=True)

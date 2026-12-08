@@ -88,7 +88,7 @@ def fetch_osm_map_for_bbox(
                 resp.raise_for_status()
                 tile_img = Image.open(io.BytesIO(resp.content)).convert("RGB")
             except Exception as e:
-                raise OSMMapException(f"Error fetching OSM tile {tx},{ty}@{zoom}: {e}")
+                raise OSMMapException(f"Error fetching OSM tile {tx},{ty}@{zoom}: {e}") from e
             canvas.paste(tile_img, ((tx - tile_x_min) * TILE_SIZE, (ty - tile_y_min) * TILE_SIZE))
 
     crop_left = int(round(top_left_x)) - tile_x_min * TILE_SIZE

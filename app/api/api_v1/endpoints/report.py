@@ -1,7 +1,7 @@
 import datetime
 import os
 import uuid
-from typing import Optional
+from typing import Annotated, Optional
 
 from fastapi import (
     APIRouter,
@@ -27,6 +27,9 @@ from utils.report_status import read_failure, run_report
 from fastapi.responses import FileResponse
 
 router = APIRouter()
+
+# The signed-in account: GateKeeper's token, or the service's own user when it runs without GateKeeper.
+Account = Annotated[object, Depends(deps.get_current_user)]
 
 
 def _check_period(from_date: Optional[datetime.date], to_date: Optional[datetime.date]) -> None:
@@ -55,6 +58,30 @@ def _checked_id(name: str, value: Optional[str]) -> Optional[str]:
         ) from None
 
 
+def _new_report(token, data: Optional[UploadFile] = None) -> tuple[str, str]:
+    """
+    A new report's id and file name (<owner>/<id>). The owner is the GateKeeper user, or the service's own
+    account without GateKeeper; then the records must be uploaded, as Farm Calendar can't be reached.
+    """
+    uuid_v4 = str(uuid.uuid4())
+    user_id = (
+        decode_jwt_token(token)["user_id"]
+        if settings.REPORTING_USING_GATEKEEPER
+        else token.id
+    )
+    if not data and not settings.REPORTING_USING_GATEKEEPER:
+        raise HTTPException(
+            status_code=400,
+            detail="Data file must be provided if gatekeeper is not used.",
+        )
+    return uuid_v4, f"{user_id}/{uuid_v4}"
+
+
+async def _uploaded(data: Optional[UploadFile]) -> Optional[bytes]:
+    """The uploaded file's content, or None when there is none."""
+    return await data.read() if data else None
+
+
 def _raise_if_failed(pdf_file_name: str) -> None:
     """A report whose background job failed answers with the reason instead of "still being made"."""
     failure = read_failure(pdf_file_name)
@@ -65,7 +92,7 @@ def _raise_if_failed(pdf_file_name: str) -> None:
 @router.get("/{report_id}/", response_class=FileResponse)
 def retrieve_generated_pdf(
     report_id: str,
-    token=Depends(deps.get_current_user),
+    token: Account,
 ):
     """
 
@@ -97,7 +124,7 @@ def retrieve_generated_pdf(
 @router.post("/irrigation-report/", response_model=PDF)
 async def generate_irrigation_report(
     background_tasks: BackgroundTasks,
-    token=Depends(deps.get_current_user),
+    token: Account,
     irrigation_id: str = None,
     data: UploadFile = None,
     from_date: datetime.date = None,
@@ -111,21 +138,8 @@ async def generate_irrigation_report(
     _check_period(from_date, to_date)
     irrigation_id = _checked_id("irrigation_id", irrigation_id)
     parcel_id = _checked_id("parcel_id", parcel_id)
-    uuid_v4 = str(uuid.uuid4())
-    user_id = (
-        decode_jwt_token(token)["user_id"]
-        if settings.REPORTING_USING_GATEKEEPER
-        else token.id
-    )
-    uuid_of_pdf = f"{user_id}/{uuid_v4}"
-
-    if not data and not settings.REPORTING_USING_GATEKEEPER:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Data file must be provided if gatekeeper is not used.",
-        )
-    if data:
-        data = data.file.read()
+    uuid_v4, uuid_of_pdf = _new_report(token, data)
+    data = await _uploaded(data)
     background_tasks.add_task(
         run_report,
         process_irrigation_fertilization_data,
@@ -144,8 +158,8 @@ async def generate_irrigation_report(
 @router.post("/compost-report/", response_model=PDF)
 async def generate_generic_observation_report(
     background_tasks: BackgroundTasks,
+    token: Account,
     calendar_activity_type: str = None,
-    token=Depends(deps.get_current_user),
     data: UploadFile = None,
     operation_id: str = None,
     from_date: datetime.date = None,
@@ -161,20 +175,8 @@ async def generate_generic_observation_report(
     operation_id = _checked_id("operation_id", operation_id)
     parcel_id = _checked_id("parcel_id", parcel_id)
 
-    uuid_v4 = str(uuid.uuid4())
-    user_id = (
-        decode_jwt_token(token)["user_id"]
-        if settings.REPORTING_USING_GATEKEEPER
-        else token.id
-    )
-    uuid_of_pdf = f"{user_id}/{uuid_v4}"
-    if not data and not settings.REPORTING_USING_GATEKEEPER:
-        raise HTTPException(
-            status_code=400,
-            detail="Data file must be provided if gatekeeper is not used.",
-        )
-    if data:
-        data = data.file.read()
+    uuid_v4, uuid_of_pdf = _new_report(token, data)
+    data = await _uploaded(data)
     background_tasks.add_task(
         run_report,
         process_farm_calendar_data,
@@ -194,7 +196,7 @@ async def generate_generic_observation_report(
 @router.post("/animal-report/", response_model=PDF)
 async def generate_animal_report(
     background_tasks: BackgroundTasks,
-    token=Depends(deps.get_current_user),
+    token: Account,
     farm_animal_id: str = None,
     animal_group: Optional[str] = None,
     name: Optional[str] = None,
@@ -215,18 +217,7 @@ async def generate_animal_report(
     _check_period(from_date, to_date)
     farm_animal_id = _checked_id("farm_animal_id", farm_animal_id)
     parcel_id = _checked_id("parcel_id", parcel_id)
-    uuid_v4 = str(uuid.uuid4())
-    user_id = (
-        decode_jwt_token(token)["user_id"]
-        if settings.REPORTING_USING_GATEKEEPER
-        else token.id
-    )
-    uuid_of_pdf = f"{user_id}/{uuid_v4}"
-    if not data and not settings.REPORTING_USING_GATEKEEPER:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Data file must be provided if gatekeeper is not used.",
-        )
+    uuid_v4, uuid_of_pdf = _new_report(token, data)
 
     # Farm Calendar list filters; the parcel also applies to one farm_animal_id or an uploaded file.
     params = {}
@@ -240,8 +231,7 @@ async def generate_animal_report(
         params["status"] = status
     if parcel_id:
         params["parcel"] = parcel_id
-    if data:
-        data = data.file.read()
+    data = await _uploaded(data)
     background_tasks.add_task(
         run_report,
         process_animal_data,
@@ -261,7 +251,7 @@ async def generate_animal_report(
 @router.post("/fertilization-report/", response_model=PDF)
 async def generate_fertilization_report(
     background_tasks: BackgroundTasks,
-    token=Depends(deps.get_current_user),
+    token: Account,
     fertilization_id: str = None,
     data: UploadFile = None,
     from_date: datetime.date = None,
@@ -275,21 +265,8 @@ async def generate_fertilization_report(
     _check_period(from_date, to_date)
     fertilization_id = _checked_id("fertilization_id", fertilization_id)
     parcel_id = _checked_id("parcel_id", parcel_id)
-    uuid_v4 = str(uuid.uuid4())
-    user_id = (
-        decode_jwt_token(token)["user_id"]
-        if settings.REPORTING_USING_GATEKEEPER
-        else token.id
-    )
-    uuid_of_pdf = f"{user_id}/{uuid_v4}"
-
-    if not data and not settings.REPORTING_USING_GATEKEEPER:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Data file must be provided if gatekeeper is not used.",
-        )
-    if data:
-        data = data.file.read()
+    uuid_v4, uuid_of_pdf = _new_report(token, data)
+    data = await _uploaded(data)
     background_tasks.add_task(
         run_report,
         process_irrigation_fertilization_data,
@@ -374,7 +351,7 @@ async def generate_standalone_observation_report(
         description=farm_description,
     )
 
-    file_bytes = data.file.read()
+    file_bytes = await data.read()
 
     background_tasks.add_task(
         run_report,
@@ -394,7 +371,7 @@ async def generate_standalone_observation_report(
 @router.post("/pesticides-report/", response_model=PDF)
 async def generate_pesticides_report(
     background_tasks: BackgroundTasks,
-    token=Depends(deps.get_current_user),
+    token: Account,
     pesticide_id: str = None,
     data: UploadFile = None,
     from_date: datetime.date = None,
@@ -408,22 +385,9 @@ async def generate_pesticides_report(
     _check_period(from_date, to_date)
     pesticide_id = _checked_id("pesticide_id", pesticide_id)
     parcel_id = _checked_id("parcel_id", parcel_id)
-    uuid_v4 = str(uuid.uuid4())
-    user_id = (
-        decode_jwt_token(token)["user_id"]
-        if settings.REPORTING_USING_GATEKEEPER
-        else token.id
-    )
-    uuid_of_pdf = f"{user_id}/{uuid_v4}"
+    uuid_v4, uuid_of_pdf = _new_report(token, data)
 
-    if not data and not settings.REPORTING_USING_GATEKEEPER:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Data file must be provided if gatekeeper is not used.",
-        )
-
-    if data:
-        data = data.file.read()
+    data = await _uploaded(data)
 
     background_tasks.add_task(
         run_report,
@@ -445,7 +409,7 @@ async def generate_pesticides_report(
 @router.post("/field-notebook/", response_model=PDF)
 async def generate_field_notebook(
     background_tasks: BackgroundTasks,
-    token=Depends(deps.get_current_user),
+    token: Account,
     parcel_id: str = None,
     from_date: datetime.date = None,
     to_date: datetime.date = None,

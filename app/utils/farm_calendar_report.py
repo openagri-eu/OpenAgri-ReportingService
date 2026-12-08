@@ -49,11 +49,11 @@ class FarmCalendarData:
                 AddRawMaterialOperation.model_validate(mat) for mat in materials
             ]
         except Exception as e:
-            logger.error(f"Error parsing farm calendar data: {e}")
+            logger.exception("Error parsing farm calendar data")
             raise HTTPException(
                 status_code=400,
                 detail=f"Reporting service failed during data validation. File is not correct JSON. {e}",
-            )
+            ) from e
 
 
 def _pile_name(operation) -> str:
@@ -207,7 +207,7 @@ def create_farm_calendar_pdf(
         start = record.hasStartDatetime or getattr(record, "phenomenonTime", None)
         return text + ("\nPlanned" if start and start > now else "")
 
-    # piles (several)
+    # the piles, when there are several
     if not single and operations:
         rows = [[f"**{plain(_pile_name(op)) or DASH}**", plain(op.title) + (f"\n{plain(op.details)}" if op.details else ""),
                  span(local(op.hasStartDatetime), local(op.hasEndDatetime)), plain(op.responsibleAgent) or DASH]
@@ -448,7 +448,7 @@ def process_farm_calendar_data(
                 try:
                     obs = [o["hasMember"] for o in obs]
                     obs = list(itertools.chain.from_iterable(obs)) if obs else []
-                except Exception:
+                except (KeyError, TypeError):
                     # If this occurs it means we use new data type (not old)
                     # if Except is not enter data used is using old format (old JSONLD example)
                     # This way it is backward compatible (logger.info should stay, because it is not error)

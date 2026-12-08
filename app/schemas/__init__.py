@@ -1,4 +1,4 @@
-from .generic import Message, PDF, QualityCertification
+from .generic import Message, PDF, QualityCertification  # noqa: F401 - re-exported
 from .token import *
 from .user import *
 from .irrigation import *

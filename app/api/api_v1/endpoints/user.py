@@ -1,8 +1,6 @@
-import json
-import requests
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from typing import Any
+from typing import Annotated, Any
 import logging
 
 from api import deps
@@ -19,7 +17,7 @@ router = APIRouter()
 
 @router.post("/register/", response_model=Message)
 def register(
-    user_information: UserCreate, db: Session = Depends(deps.get_db)
+    user_information: UserCreate, db: Annotated[Session, Depends(deps.get_db)]
 ) -> Message:
     """
     Registration API for the service.
@@ -46,15 +44,17 @@ def register(
             detail="User with email:{} already exists.".format(user_information.email),
         )
 
-    user.create(db=db, obj_in=user_information)
+    if user.create(db=db, obj_in=user_information) is None:
+        raise HTTPException(
+            status_code=500,
+            detail="A database error occurred; the account was not saved. Please try again.",
+        )
 
-    response = Message(message="You have successfully registered to reporting system!")
-
-    return response
+    return Message(message="You have successfully registered to reporting system!")
 
 
 @router.get("/me/", response_model=UserMe)
-def get_me(current_user: User = Depends(deps.get_current_user)) -> Any:
+def get_me(current_user: Annotated[User, Depends(deps.get_current_user)]) -> Any:
     """
     Returns user email
     """
@@ -67,8 +67,8 @@ def get_me(current_user: User = Depends(deps.get_current_user)) -> Any:
 
 @router.delete("/", response_model=Message)
 def delete_user(
-    current_user: User = Depends(deps.get_current_user),
-    db: Session = Depends(deps.get_db),
+    current_user: Annotated[User, Depends(deps.get_current_user)],
+    db: Annotated[Session, Depends(deps.get_db)],
 ) -> Message:
     """
     Delete self from system.
@@ -77,6 +77,10 @@ def delete_user(
         raise HTTPException(
             status_code=400, detail="This API can't be called when gatekeeper is used."
         )
-    user.remove(db=db, id=current_user.id)
+    if user.remove(db=db, id=current_user.id) is None:
+        raise HTTPException(
+            status_code=500,
+            detail="A database error occurred; the account was not deleted. Please try again.",
+        )
 
     return Message(message="Successfully deleted user.")

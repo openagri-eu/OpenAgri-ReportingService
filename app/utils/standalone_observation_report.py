@@ -25,11 +25,11 @@ def _parse_observations(raw) -> List[CropObservation]:
     try:
         return [CropObservation.model_validate(item) for item in raw]
     except Exception as e:
-        logger.error(f"Error parsing standalone observations: {e}")
+        logger.exception("Error parsing standalone observations")
         raise HTTPException(
             status_code=400,
             detail=f"Reporting service failed during observation validation. {e}",
-        )
+        ) from e
 
 
 def _render_farm_details(
@@ -182,7 +182,7 @@ def process_standalone_observation_data(
             raise HTTPException(
                 status_code=400,
                 detail=f"Invalid JSON payload for observations: {e}",
-            )
+            ) from e
 
         observations = _parse_observations(payload)
 
@@ -204,4 +204,4 @@ def process_standalone_observation_data(
         raise HTTPException(
             status_code=400,
             detail=f"Error processing standalone observation data: {str(e)}",
-        )
+        ) from e

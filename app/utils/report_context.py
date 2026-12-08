@@ -183,7 +183,7 @@ def load_parcel(parcel_id: Optional[str], token, geolocator=None, with_crops: bo
                 ctx.place = ", ".join(p for p in (town, details.get("county"), details.get("state"),
                                                   details.get("country")) if p)
         except Exception as e:
-            logger.info(f"Reverse geocoding failed, the report goes without it: {e}")
+            logger.info(f"Reverse geocoding failed, the report goes without it: {e}", exc_info=True)
     if not ctx.country_code and ctx.country:
         ctx.country_code = COUNTRY_CODES.get(ctx.country.lower(), "")
 

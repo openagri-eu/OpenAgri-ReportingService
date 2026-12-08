@@ -5,13 +5,12 @@ import os
 import jwt
 import requests
 from fpdf import FPDF
-from pydantic import BaseModel
+from requests import RequestException
 
 from core import settings
 from utils.json_handler import make_get_request
-from geopy.geocoders import Nominatim
 
-logger = logging.Logger("utils")
+logger = logging.getLogger(__name__)
 
 
 def notify_stress_test_callback(pdf_file_name: str):
@@ -29,7 +28,7 @@ def notify_stress_test_callback(pdf_file_name: str):
             json={"uuid": pdf_file_name.split("/")[-1], "status": "ready"},
             timeout=5,
         )
-    except Exception as e:
+    except RequestException as e:
         logger.warning(f"Stress test callback failed: {e}")
 
 
@@ -103,107 +102,10 @@ def decode_dates_filters(
             params["fromDate"] = from_date
         if to_date:
             params["toDate"] = farm_calendar_to_date(to_date)
-    except Exception as e:
+    except (AttributeError, TypeError, ValueError) as e:
         logger.info(
             f"Error in parsing date: {e}. Request will be sent without date filters."
         )
-
-
-class FarmInfo(BaseModel):
-    description: str
-    administrator: str
-    vatID: str
-    name: str
-    municipality: str
-    contactPerson: str
-
-
-class ParcelInfo(BaseModel):
-    address: str
-    area: float
-    lat: float | None = 0
-    long: float | None = 0
-    geometry_wkt: str | None = None
-
-
-def get_parcel_info(
-    parcel_id: str, token: dict, geolocator: Nominatim, identifier_flag: bool = False
-):
-    farm = FarmInfo(
-        description="",
-        administrator="",
-        vatID="",
-        name="",
-        municipality="",
-        contactPerson="",
-    )
-    parcel_info = ParcelInfo(address="", area=0.0, lat=0.0, long=0.0)
-    identifier = ""
-    if not settings.REPORTING_USING_GATEKEEPER:
-        if identifier_flag:
-            return parcel_info, farm, identifier
-        else:
-            return parcel_info, farm
-    farm_parcel_info = make_get_request(
-        url=f'{settings.REPORTING_FARMCALENDAR_BASE_URL}{settings.REPORTING_FARMCALENDAR_URLS["parcel"]}{parcel_id}/',
-        token=token,
-        params={"format": "json"},
-    )
-
-    if not farm_parcel_info:
-        if identifier_flag:
-            return parcel_info, farm, identifier
-        else:
-            return parcel_info, farm
-
-    location = farm_parcel_info.get("location")
-    parcel_info.area = farm_parcel_info.get("area", 0.0)
-    parcel_info.geometry_wkt = (farm_parcel_info.get("hasGeometry") or {}).get("asWKT") or None
-    farm_id = farm_parcel_info.get("farm").get("@id", None)
-
-    if farm_id:
-        farm_id = farm_id.split(":")[-1]
-    if farm_id:
-        farm_info = make_get_request(
-            url=f'{settings.REPORTING_FARMCALENDAR_BASE_URL}{settings.REPORTING_FARMCALENDAR_URLS["farm"]}{farm_id}/',
-            token=token,
-            params={"format": "json"},
-        )
-
-        contact = farm_info.get("contactPerson") or {}
-        farm = FarmInfo(
-            description=farm_info.get("description") or "",
-            administrator=farm_info.get("administrator") or "",
-            vatID=farm_info.get("vatID") or "",
-            name=farm_info.get("name") or "",
-            municipality=(farm_info.get("address") or {}).get("municipality") or "",
-            contactPerson=f"{contact.get('firstname', '')} {contact.get('lastname', '')}",
-        )
-
-    try:
-        identifier = farm_parcel_info.get("identifier") or ""
-        if location:
-            lat = location.get('lat')
-            long = location.get('long')
-            coordinates = f"{lat}, {long}"
-            parcel_info.lat = lat
-            parcel_info.long = long
-            l_info = geolocator.reverse(coordinates)
-            address_details = l_info.raw.get("address", {})
-            city = address_details.get("city") or ""
-            country = address_details.get("country") or ""
-            postcode = address_details.get("postcode") or ""
-            address = f"Country: {country} | City: {city} | Postcode: {postcode}"
-            parcel_info.address = address
-    except Exception as e:
-        logger.error("Error with geolocator", e)
-        if identifier_flag:
-            return parcel_info, farm, identifier
-        return parcel_info, farm
-
-    if identifier_flag:
-        return parcel_info, farm, identifier
-    return parcel_info, farm
 
 
 def get_farm_operation_data(
@@ -239,82 +141,3 @@ def get_farm_operation_data(
     compost_turning_ops = make_get_request(url=turn_url, token=token, params=params)
     if compost_turning_ops:
         materials.extend(compost_turning_ops)
-
-
-def get_pesticide(id: str, token: dict[str, str]):
-    """
-    Fetches pesticide for Crop Operation
-
-    """
-    base_url = settings.REPORTING_FARMCALENDAR_BASE_URL
-    urls = settings.REPORTING_FARMCALENDAR_URLS
-
-    pest_url = f'{base_url}{urls["pest"]}{id}/'
-    pest = make_get_request(url=pest_url, token=token, params={"format": "json"})
-    return pest
-
-
-def display_pdf_parcel_details(pdf: FPDF, parcel_id: str, geolocator: Nominatim, token: str | dict) -> ParcelInfo:
-    parcel_data, farm, identifier = get_parcel_info(
-        parcel_id, token, geolocator, identifier_flag=True
-    )
-    address = parcel_data.address
-
-    pdf.set_font("FreeSerif", "B", 10)
-    pdf.cell(40, 8, "Parcel Location:")
-    pdf.set_font("FreeSerif", "", 10)
-    pdf.multi_cell(0, 8, address, ln=True, fill=True)
-
-    pdf.set_font("FreeSerif", "B", 10)
-    pdf.cell(40, 8, "Parcel Identifier:")
-    pdf.set_font("FreeSerif", "", 10)
-    pdf.multi_cell(0, 8, identifier, ln=True, fill=True)
-
-    pdf.set_font("FreeSerif", "B", 10)
-    pdf.cell(
-        40,
-        8,
-        "Farm Location:",
-    )
-    pdf.set_font("FreeSerif", "", 10)
-    farm_local = f"Name: {farm.name} | Municipality: {farm.municipality}"
-    pdf.multi_cell(0, 8, farm_local, ln=True, fill=True)
-
-    pdf.set_font("FreeSerif", "B", 10)
-    pdf.cell(
-        40,
-        8,
-        "Administrator:",
-    )
-    pdf.set_font("FreeSerif", "", 10)
-    pdf.multi_cell(0, 8, farm.administrator, ln=True, fill=True)
-
-    pdf.set_font("FreeSerif", "B", 10)
-    pdf.cell(
-        40,
-        8,
-        "Contact Person:",
-    )
-    pdf.set_font("FreeSerif", "", 10)
-    pdf.multi_cell(0, 8, farm.contactPerson, ln=True, fill=True)
-
-    pdf.set_font("FreeSerif", "B", 10)
-    pdf.cell(
-        40,
-        8,
-        "Farm vat:",
-    )
-    pdf.set_font("FreeSerif", "", 10)
-    pdf.multi_cell(0, 8, farm.vatID, ln=True, fill=True)
-
-    pdf.set_font("FreeSerif", "B", 10)
-    pdf.cell(
-        40,
-        8,
-        "Farm Description:",
-    )
-    pdf.set_font("FreeSerif", "", 10)
-    pdf.multi_cell(0, 8, farm.description, fill=True)
-    return parcel_data
-
-

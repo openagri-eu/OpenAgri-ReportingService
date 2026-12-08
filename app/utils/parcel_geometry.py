@@ -19,7 +19,7 @@ def parse_wkt_rings(wkt_str: str) -> List[List[Tuple[float, float]]]:
     try:
         geom = shapely_wkt.loads(wkt_str)
     except Exception as e:
-        raise ParcelGeometryException(f"Could not parse WKT geometry: {e}")
+        raise ParcelGeometryException(f"Could not parse WKT geometry: {e}") from e
 
     if geom.geom_type == "Polygon":
         polygons = [geom]

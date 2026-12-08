@@ -1,9 +1,14 @@
-from pydantic import AnyHttpUrl, field_validator
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 from password_validator import PasswordValidator
 from typing import Optional, Any
 
-from os import path, environ
+from os import path
+
+# How long to wait for GateKeeper (sign-in, token checks, registration) before giving up, in seconds.
+GATEKEEPER_TIMEOUT_SECONDS = 30
+# How long to wait for Farm Calendar's answer (through GateKeeper) when gathering a report's records, in seconds.
+FARM_CALENDAR_TIMEOUT_SECONDS = 60
 
 
 class Settings(BaseSettings):
@@ -66,6 +71,7 @@ class Settings(BaseSettings):
     SQLALCHEMY_DATABASE_URI: Optional[str] = None
 
     @field_validator("SQLALCHEMY_DATABASE_URI", mode="before")
+    @classmethod
     def assemble_db_connection(cls, v: Optional[str], info) -> Any:
         if isinstance(v, str):
             return v

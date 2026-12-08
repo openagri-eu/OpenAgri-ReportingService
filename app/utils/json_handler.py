@@ -1,9 +1,11 @@
-from fastapi import HTTPException
+import logging
+from typing import Dict, Optional, Union
+
+import requests
+from requests import RequestException
 
 from core import settings
-import requests
-from typing import Dict, Optional, Union
-import logging
+from core.config import FARM_CALENDAR_TIMEOUT_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -37,23 +39,11 @@ def make_get_request(
         }
 
     try:
-        response = (
-            requests.get(
-                base_url,
-                params=params,
-                headers=headers,
-            )
-            if headers
-            else requests.get(
-                base_url,
-                params=params,
-            )
-        )
-
+        response = requests.get(base_url, params=params, headers=headers, timeout=FARM_CALENDAR_TIMEOUT_SECONDS)
         response.raise_for_status()
-
         return response.json()
 
-    except Exception as e:
-        logger.info(f"Gatekeeper API returned an error. {e}")
+    except RequestException as e:
+        # The caller decides what a missing answer means; the cause is kept here.
+        logger.warning(f"Couldn't read {url} through GateKeeper: {e}")
         return None

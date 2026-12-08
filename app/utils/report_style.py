@@ -4,6 +4,7 @@ a title block, key figures, section titles, tables, notes, a season timeline, an
 formats. Colours follow the dashboard (OpenAgri-UserDashboard, src/theme/colors.tsx).
 """
 import datetime as dt
+import logging
 import math
 import os
 import re
@@ -15,6 +16,8 @@ from fpdf.enums import TableBordersLayout, TableCellFillMode, XPos, YPos
 from fpdf.fonts import FontFace
 
 from core import settings
+
+logger = logging.getLogger(__name__)
 
 FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 
@@ -118,6 +121,8 @@ def as_datetime(value) -> Optional[dt.datetime]:
     try:
         return dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
+        # An unreadable date is shown as missing; the record itself is still listed.
+        logger.debug("Unreadable date-time %r", value)
         return None
 
 

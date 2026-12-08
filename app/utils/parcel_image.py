@@ -29,70 +29,6 @@ def place_centered_parcel_image(pdf, image_bytes: bytes, aspect: float):
     return info, x_start
 
 
-def render_parcel_geometry_image(pdf, parcel_data) -> bool:
-    """
-    Render an OSM map image (same tile source as the dashboard's parcel edit
-    map) sized to the parcel's real geometry extent, with the parcel
-    boundary drawn as a line overlay on top. Returns True on success, False
-    if there is no usable geometry or the fetch/parse fails (caller should
-    fall back to render_parcel_point_image).
-
-    OSM raster tiles are used instead of the WMS satellite layer for this
-    close a zoom: EOX's Sentinel-2 imagery is ~10m/pixel, so a single parcel
-    (typically a few hundred meters across) only has a few dozen real source
-    pixels - the rest is heavy upscaling/blur. OSM tiles are pre-rendered
-    vector data, so they stay sharp at any zoom level.
-    """
-    if not parcel_data.geometry_wkt:
-        return False
-
-    # Fetch + parse failures happen before anything is drawn, so the caller
-    # can cleanly fall back to the point-centered OSM image instead.
-    try:
-        rings = parse_wkt_rings(parcel_data.geometry_wkt)
-        bbox = compute_padded_bbox(rings, target_aspect_ratio=PARCEL_IMAGE_ASPECT_RATIO)
-        image_bytes, zoom, origin_x, origin_y, px_w, px_h = fetch_osm_map_for_bbox(*bbox)
-    except (ParcelGeometryException, OSMMapException) as e:
-        logger.info(f"Parcel geometry image unavailable, falling back: {e}")
-        return False
-
-    info, x_start = place_centered_parcel_image(pdf, image_bytes, aspect=px_w / px_h)
-    # pdf.image() may trigger fpdf2's own auto-page-break internally (when y
-    # isn't given explicitly and the image doesn't fit in the remaining
-    # space), which moves to a new page before drawing - so the image's
-    # actual top can't be read reliably until *after* placing it, by which
-    # point pdf.y has already been advanced by the rendered height.
-    y_start = pdf.get_y() - info.rendered_height
-
-    # The map image is already on the page at this point, so a failure here
-    # (e.g. a pathological ring) should not fall back to drawing a second,
-    # different image on top - just skip the boundary overlay and keep the
-    # map.
-    original_draw_color = pdf.draw_color
-    original_line_width = pdf.line_width
-    try:
-        pdf.set_draw_color(255, 40, 40)
-        pdf.set_line_width(0.6)
-        for ring in rings:
-            points = []
-            for point in ring:
-                # WKT can carry a Z (elevation) coordinate - POLYGON Z rings
-                # yield 3-tuples from shapely; only lon/lat matter here.
-                lon, lat = point[0], point[1]
-                px, py = lonlat_to_pixel_in_crop(lon, lat, zoom, origin_x, origin_y)
-                points.append((
-                    x_start + (px / px_w) * info.rendered_width,
-                    y_start + (py / px_h) * info.rendered_height,
-                ))
-            pdf.polygon(points, style="D")
-    except Exception as e:
-        logger.error(f"Error drawing parcel boundary overlay, map image kept without it: {e}")
-    finally:
-        pdf.set_draw_color(original_draw_color)
-        pdf.set_line_width(original_line_width)
-    return True
-
-
 def draw_pin_marker(pdf, tip_x: float, tip_y: float, radius_mm: float = PARCEL_POINT_MARKER_RADIUS_MM) -> None:
     """
     Draw a classic map pin (teardrop) with its tip - the exact location -
@@ -149,8 +85,8 @@ def render_parcel_point_image(pdf, lat: float, lon: float) -> bool:
 
     try:
         draw_pin_marker(pdf, marker_x, marker_y)
-    except Exception as e:
-        logger.error(f"Error drawing point marker, map image kept without it: {e}")
+    except Exception:
+        logger.exception("Error drawing point marker, map image kept without it")
     return True
 
 
@@ -226,8 +162,8 @@ def draw_parcel_map(pdf, wkt: str | None, lat: float | None, lon: float | None,
                 pdf.polygon(points, style="D")
         else:
             draw_pin_marker(pdf, *on_page(lon, lat))
-    except Exception as e:
-        logger.error(f"Error drawing the parcel on its map, map kept without it: {e}")
+    except Exception:
+        logger.exception("Error drawing the parcel on its map, map kept without it")
 
     min_lon, min_lat, max_lon, max_lat = bbox
     metres_wide = (max_lon - min_lon) * 111320 * math.cos(math.radians((min_lat + max_lat) / 2))
