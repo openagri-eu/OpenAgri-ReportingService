@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Example: ask the Reporting service for a report and download the PDF when it is ready."""
+
 import requests
 import time
 import os
@@ -16,7 +18,8 @@ RETRY_DELAY_SECONDS = 3
 # python report_client.py --type animal --token "your-long-auth-token-here" --file "path/to/animal_data.json"
 # python report_client.py --type irrigation --token "your-long-auth-token-here" --file "data/irrigation_payload.json"
 # python report_client.py --type pesticides --token "your-long-auth-token-here" --file "path/to/pesticides_data.json"
-# python report_client.py --type fertilization --token "your-long-auth-token-here" --file "path/to/fertilization_data.json"
+# python report_client.py --type fertilization --token "your-long-auth-token-here" \
+#     --file "path/to/fertilization_data.json"
 # python report_client.py --type compost --token "your-long-auth-token-here" --file "compost.json" --url "http://localhost:5000"
 # standalone-observation does NOT require a token (auth is disabled for that endpoint):
 # python report_client.py --type standalone-observation \
@@ -54,8 +57,7 @@ def generate_report(
     json_file: str,
     form_fields: dict | None = None,
 ) -> str | None:
-    """
-    Calls the appropriate report endpoint and returns the report UUID.
+    """Calls the appropriate report endpoint and returns the report UUID.
 
     Args:
         report_type: The type of report ('animal', 'irrigation', 'pesticides',
@@ -115,8 +117,8 @@ def download_pdf(
     token: str | None,
     report_type: str,
 ):
-    """
-    Polls the retrieval endpoint and downloads the generated PDF.
+    """Polls the retrieval endpoint and downloads the generated PDF.
+
     The standalone-observation report uses a dedicated unauthenticated GET path.
     """
     print(f"⏳ Attempting to download PDF for report ID: {report_uuid}...")
@@ -155,12 +157,11 @@ def download_pdf(
             return
 
     print(
-        f"\n❌ Failed to retrieve PDF after {MAX_RETRIES} attempts. The report might still be processing or an error occurred on the server.")
+        f"\n❌ Failed to retrieve PDF after {MAX_RETRIES} attempts. The report might still be processing "
+        "or an error occurred on the server.")
 
 def main():
-    """
-    Main function to parse arguments and run the reporting process.
-    """
+    """Main function to parse arguments and run the reporting process."""
     parser = argparse.ArgumentParser(
         description="A command-line client to generate and download PDF reports from the reporting service.",
         formatter_class=argparse.RawTextHelpFormatter

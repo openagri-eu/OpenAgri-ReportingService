@@ -1,3 +1,5 @@
+"""The standalone observation report: observations uploaded as JSON-LD, with the parcel and farm typed in."""
+
 import datetime
 import json
 import logging
@@ -129,6 +131,7 @@ def create_standalone_observation_pdf(
     from_date: Optional[datetime.date],
     to_date: Optional[datetime.date],
 ) -> EX:
+    """The observation report: farm and parcel details, the parcel's map and the observations."""
     pdf = EX()
     add_fonts(pdf)
     pdf.set_auto_page_break(auto=True, margin=15)
@@ -169,6 +172,7 @@ def process_standalone_observation_data(
     from_date: Optional[datetime.date] = None,
     to_date: Optional[datetime.date] = None,
 ) -> None:
+    """Reads the uploaded observations, makes the report and saves it as <pdf_file_name>.pdf."""
     try:
         if not data:
             raise HTTPException(

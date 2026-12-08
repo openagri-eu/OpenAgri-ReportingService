@@ -1,3 +1,5 @@
+"""Alembic's migration environment: runs the migrations in alembic/versions against the service's database."""
+
 from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config
@@ -41,7 +43,6 @@ def run_migrations_offline() -> None:
 
     Calls to context.execute() here emit the given string to the
     script output.
-
     """
     url = config.get_main_option("sqlalchemy.url")
     context.configure(
@@ -60,7 +61,6 @@ def run_migrations_online() -> None:
 
     In this scenario we need to create an Engine
     and associate a connection with the context.
-
     """
     connectable = engine_from_config(
         config.get_section(config.config_ini_section),

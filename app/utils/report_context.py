@@ -1,6 +1,6 @@
-"""
-What the reports need to know besides the records themselves, read once per report from Farm Calendar:
-the parcel and its farm, where it is (so times can be shown in local time), and names for the products,
+"""What the reports need to know besides the records themselves, read once per report from Farm Calendar.
+
+The parcel and its farm, where it is (so times can be shown in local time), and names for the products,
 machines, parcels, crops and animals that records only refer to by id.
 """
 import logging
@@ -44,6 +44,7 @@ def ref_id(ref) -> Optional[str]:
 
 
 def fc_url(key: str, record_id: Optional[str] = None) -> str:
+    """The address of a Farm Calendar list, or of one of its records, through GateKeeper."""
     url = f"{settings.REPORTING_FARMCALENDAR_BASE_URL}{settings.REPORTING_FARMCALENDAR_URLS[key]}"
     return f"{url}{record_id}/" if record_id else url
 
@@ -63,6 +64,7 @@ def _number(value) -> float:
 
 @dataclass
 class ParcelContext:
+    """The parcel a report is about, its farm and where it is, read once from Farm Calendar."""
     parcel_id: str
     identifier: str = ""
     area_m2: float = 0.0
@@ -85,21 +87,26 @@ class ParcelContext:
 
     @property
     def hectares(self) -> float:
+        """The parcel's area in hectares; 0 when unknown."""
         return self.area_m2 / 10000 if self.area_m2 > 0 else 0.0
 
     @property
     def clock(self) -> LocalTime:
+        """Local time at the parcel, from its country."""
         return LocalTime(self.country_code, self.country)
 
     @property
     def title(self) -> str:
+        """The parcel's identifier, for a report's title."""
         return self.identifier or "Parcel"
 
     @property
     def subtitle(self) -> str:
+        """The farm and the place, for a report's subtitle."""
         return "  ·  ".join(p for p in (self.farm_name, self.place) if p)
 
     def crop_text(self) -> str:
+        """The parcel's crops with their varieties, comma-separated."""
         names = []
         for crop in self.crops:
             species = crop.get("cropSpecies") or {}
@@ -109,6 +116,7 @@ class ParcelContext:
         return ", ".join(n for n in names if n)
 
     def facts(self) -> list:
+        """(label, value) pairs for the Farm and parcel section; empty values are left out there."""
         location = ", ".join(p for p in (self.place, self.postcode) if p)
         centre = (f"{abs(self.lat):.5f}° {'N' if self.lat >= 0 else 'S'}, "
                   f"{abs(self.lon):.5f}° {'E' if self.lon >= 0 else 'W'}") if self.lat and self.lon else ""
@@ -195,7 +203,8 @@ def load_parcel(parcel_id: Optional[str], token, geolocator=None, with_crops: bo
     if with_crops:
         for crop_ref in parcel.get("hasAgriCrop") or []:
             crop_id = ref_id(crop_ref)
-            crop = make_get_request(url=fc_url("crops", crop_id), token=token, params={"format": "json"}) if crop_id else None
+            crop = (make_get_request(url=fc_url("crops", crop_id), token=token, params={"format": "json"})
+                    if crop_id else None)
             if isinstance(crop, dict):
                 ctx.crops.append(crop)
     return ctx
@@ -226,13 +235,16 @@ class Names:
         return name, tidy_registry_text(record.get("hasActiveSubstance"))
 
     def machine(self, ref) -> str:
+        """A machine's name, else its id."""
         record = self._record("machines", ref)
         return record.get("name") or ref_id(ref) or ""
 
     def machines(self, refs) -> str:
+        """The names of several machines, comma-separated."""
         return ", ".join(n for n in (self.machine(r) for r in (refs or [])) if n)
 
     def parcel(self, ref) -> str:
+        """A parcel's identifier, else its id."""
         record = self._record("parcel", ref)
         return record.get("identifier") or ref_id(ref) or ""
 
@@ -243,6 +255,7 @@ class Names:
         return LocalTime(COUNTRY_CODES.get(country.lower(), ""), country)
 
     def crop(self, ref) -> str:
+        """A crop's name with its variety."""
         record = self._record("crops", ref)
         species = record.get("cropSpecies") or {}
         name = record.get("name") or species.get("name") or ""
@@ -250,12 +263,14 @@ class Names:
         return f"{name} ({variety})" if name and variety and variety.lower() not in name.lower() else name
 
     def animal(self, ref) -> str:
+        """An animal's name with its identification number, else its id."""
         record = self._record("animals", ref)
         return " ".join(p for p in (record.get("name"), f"({record['nationalID']})" if record.get("nationalID") else "")
                         if p) or ref_id(ref) or ""
 
 
-def farm_and_parcel(pdf: ReportPDF, ctx: ParcelContext, heading: str = "Farm and parcel", map_width: float = 84) -> None:
+def farm_and_parcel(pdf: ReportPDF, ctx: ParcelContext, heading: str = "Farm and parcel",
+                    map_width: float = 84) -> None:
     """The parcel's facts on the left and its map on the right."""
     pdf.keep_space(70)
     pdf.heading(heading)

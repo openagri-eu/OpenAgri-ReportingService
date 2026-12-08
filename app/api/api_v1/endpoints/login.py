@@ -1,3 +1,5 @@
+"""Signing in: through GateKeeper, or with the service's own accounts when it runs without one."""
+
 import logging
 from datetime import timedelta
 from typing import Annotated
@@ -24,9 +26,7 @@ def login_access_token(
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
     db: Annotated[Session, Depends(deps.get_db)],
 ) -> Token:
-    """
-    OAuth2 compatible token login, get an access token for future requests
-    """
+    """OAuth2 compatible token login, get an access token for future requests."""
     if settings.REPORTING_USING_GATEKEEPER:
         try:
             login = requests.post(

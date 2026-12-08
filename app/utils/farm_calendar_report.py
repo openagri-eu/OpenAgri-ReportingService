@@ -1,3 +1,5 @@
+"""The compost report: one compost operation (pile) or several, with what was added, turned, watered and measured."""
+
 import datetime
 import datetime as dt
 import itertools
@@ -27,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 
 class FarmCalendarData:
-    """Class to process and store connected farm calendar data"""
+    """Class to process and store connected farm calendar data."""
 
     def __init__(
         self,
@@ -87,15 +89,19 @@ class _CompostReport:
     measured: list
 
     def local(self, value):
+        """A time in the report's local time; None when there is none."""
         return self.clock(value) if value else None
 
     def when_of(self, record):
+        """When a record happened, in local time: its start, else when it was observed."""
         return self.local(record.hasStartDatetime or getattr(record, "phenomenonTime", None))
 
     def pile_cell(self, record):
+        """The pile a nested record belongs to, for the Pile column."""
         return plain(self.pile_of.get(_record_id(record), "")) or DASH
 
     def when_cell(self, record, with_times=True):
+        """A record's date (and times), marked Planned when it is still to come."""
         text = span(self.when_of(record), self.local(record.hasEndDatetime), with_times=with_times)
         start = record.hasStartDatetime or getattr(record, "phenomenonTime", None)
         return text + ("\nPlanned" if start and start > self.now else "")
@@ -128,7 +134,8 @@ def _compost_report(calendar_data: FarmCalendarData, token, parcel_id) -> _Compo
     operations = sorted(calendar_data.operations,
                         key=lambda o: o.hasStartDatetime or dt.datetime.min.replace(tzinfo=dt.timezone.utc))
     op_parcel = _operation_parcel(operations, names)
-    ctx = load_parcel(parcel_id or (op_parcel.split(":")[-1] if op_parcel else None), token, geolocator, with_crops=False)
+    ctx = load_parcel(parcel_id or (op_parcel.split(":")[-1] if op_parcel else None), token, geolocator,
+                      with_crops=False)
     clock = ctx.clock if ctx else LocalTime()
 
     def when_of(record):
@@ -152,7 +159,8 @@ def _one_pile_title(pdf: ReportPDF, r: _CompostReport) -> None:
     start, end = r.local(op.hasStartDatetime), r.local(op.hasEndDatetime)
     status = ""
     if end and end > r.now.astimezone(end.tzinfo):
-        status = f" In progress, planned to finish on {day_long(end)}." if start and start <= r.now.astimezone(start.tzinfo) else " Planned."
+        started = start and start <= r.now.astimezone(start.tzinfo)
+        status = f" In progress, planned to finish on {day_long(end)}." if started else " Planned."
     lines = [f"{span(start, end)}.{status} Times are {clock.label}."]
     if op.details:
         lines.append(plain(op.details))
@@ -177,7 +185,8 @@ def _started_tile(r: _CompostReport) -> tuple:
     op = r.operations[0]
     start = r.local(op.hasStartDatetime)
     days = (min(now, op.hasEndDatetime or now) - op.hasStartDatetime).days if op.hasStartDatetime else None
-    return ("Started", day(start), f"{days} days ago" if days and days > 0 and (not op.hasEndDatetime or op.hasEndDatetime > now)
+    running = days and days > 0 and (not op.hasEndDatetime or op.hasEndDatetime > now)
+    return ("Started", day(start), f"{days} days ago" if running
             else (f"finished {day(r.local(op.hasEndDatetime))}" if op.hasEndDatetime else ""))
 
 
@@ -237,12 +246,15 @@ def _at_a_glance(pdf: ReportPDF, r: _CompostReport) -> None:
     operations, when_of = r.operations, r.when_of
     lanes = [
         {"label": "Pile", "kind": "compost", "events": [],
-         "band": (r.local(operations[0].hasStartDatetime), r.local(operations[-1].hasEndDatetime or operations[-1].hasStartDatetime))
+         "band": (r.local(operations[0].hasStartDatetime),
+                  r.local(operations[-1].hasEndDatetime or operations[-1].hasStartDatetime))
          if operations and operations[0].hasStartDatetime else None},
-        {"label": "Materials added", "kind": "compost", "events": [{"when": when_of(m)} for m in r.added if when_of(m)]},
+        {"label": "Materials added", "kind": "compost",
+         "events": [{"when": when_of(m)} for m in r.added if when_of(m)]},
         {"label": "Turning", "kind": "season", "events": [{"when": when_of(t)} for t in r.turned if when_of(t)]},
         {"label": "Watering", "kind": "irrigation", "events": [{"when": when_of(w)} for w in r.watered if when_of(w)]},
-        {"label": "Measurements", "kind": "observation", "events": [{"when": when_of(o)} for o in r.measured if when_of(o)]},
+        {"label": "Measurements", "kind": "observation",
+         "events": [{"when": when_of(o)} for o in r.measured if when_of(o)]},
     ]
     if operations:
         pdf.timeline(lanes, title="The pile at a glance" if r.single else "At a glance")
@@ -391,9 +403,13 @@ def _measurements(pdf: ReportPDF, r: _CompostReport) -> None:
 def create_farm_calendar_pdf(
     calendar_data: FarmCalendarData, token: dict[str, str], parcel_id: str | None = None, report_id: str | None = None
 ) -> ReportPDF:
-    """The compost report: one compost operation (pile) or several, with what was added, turned, watered and measured."""
+    """The compost report: one compost operation (pile) or several.
+
+    With what was added, turned, watered and measured.
+    """
     r = _compost_report(calendar_data, token, parcel_id)
-    kind_title = "Compost report" if r.operations or not calendar_data.activity_type else f"{calendar_data.activity_type} report"
+    kind_title = ("Compost report" if r.operations or not calendar_data.activity_type
+                  else f"{calendar_data.activity_type} report")
     pdf = ReportPDF(kind_title, report_id=report_id, created=r.clock.today())
     pdf.add_page()
     _title(pdf, r, calendar_data)
@@ -425,9 +441,7 @@ def process_farm_calendar_data(
     to_date: datetime.date = None,
     parcel_id: str = None,
 ) -> None:
-    """
-    Process farm calendar data and generate PDF report
-    """
+    """Process farm calendar data and generate PDF report."""
     try:
         if not data:
             if not settings.REPORTING_USING_GATEKEEPER:
@@ -436,8 +450,9 @@ def process_farm_calendar_data(
                     detail="Data file must be provided if gatekeeper is not used.",
                 )
             params = {"format": "json", "activity_type": ""}
-            operation_url = f'{settings.REPORTING_FARMCALENDAR_BASE_URL}{settings.REPORTING_FARMCALENDAR_URLS["operations"]}'
-            obs_url = f'{settings.REPORTING_FARMCALENDAR_BASE_URL}{settings.REPORTING_FARMCALENDAR_URLS["observations"]}'
+            urls = settings.REPORTING_FARMCALENDAR_URLS
+            operation_url = f'{settings.REPORTING_FARMCALENDAR_BASE_URL}{urls["operations"]}'
+            obs_url = f'{settings.REPORTING_FARMCALENDAR_BASE_URL}{urls["observations"]}'
 
             observations = []
             materials = []
@@ -502,7 +517,8 @@ def process_farm_calendar_data(
                 if not operations:
                     raise HTTPException(
                         status_code=422,
-                        detail=f"Couldn't read compost operation {operation_id} from Farm Calendar; it may have been deleted.",
+                        detail=f"Couldn't read compost operation {operation_id} from Farm Calendar; "
+                               "it may have been deleted.",
                     )
                 operations = [operations]
                 if operations:

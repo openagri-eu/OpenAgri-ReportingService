@@ -1,3 +1,5 @@
+"""Reading Farm Calendar (and other services) through GateKeeper."""
+
 import logging
 from typing import Dict, Optional, Union
 
@@ -15,8 +17,7 @@ def make_get_request(
     params: Optional[Dict[str, Union[str, int, float]]] = None,
     token: Optional[Dict[str, str]] = None,
 ) -> Union[dict, str] | None:
-    """
-    Makes a GET request with custom parameters and headers.
+    """Makes a GET request with custom parameters and headers.
 
     Args:
         url (str): The base URL for the request
@@ -29,7 +30,6 @@ def make_get_request(
     Raises:
         ValueError: For invalid input parameters
     """
-
     base_url = f"{settings.REPORTING_GATEKEEPER_BASE_URL}{url}"
     headers = None
     if token:

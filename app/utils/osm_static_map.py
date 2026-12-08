@@ -1,3 +1,5 @@
+"""OpenStreetMap tiles stitched into one map picture for a parcel's surroundings."""
+
 import io
 import math
 
@@ -12,6 +14,7 @@ TILE_SIZE = 256
 
 
 class OSMMapException(Exception):
+    """The map tiles could not be fetched or put together."""
     pass
 
 
@@ -50,10 +53,10 @@ def fetch_osm_map_for_bbox(
     max_lat: float,
     max_tiles_per_side: int = 6,
 ):
-    """
-    Fetch and stitch OSM raster tiles covering the given bbox, cropped
-    exactly to it - the same tile source used by the dashboard's parcel edit
-    map (OpenLayers + OSM), just rendered server-side instead of in-browser.
+    """Fetch and stitch OSM raster tiles covering the given bbox, cropped exactly to it.
+
+    The same tile source used by the dashboard's parcel edit map (OpenLayers + OSM), just rendered server-side
+    instead of in-browser.
 
     Returns (png_bytes, zoom, origin_x, origin_y, pixel_width, pixel_height).
     origin_x/origin_y are the pixel coordinates (in the given zoom level's

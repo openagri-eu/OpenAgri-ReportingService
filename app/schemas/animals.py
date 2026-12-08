@@ -1,17 +1,22 @@
+"""Farm Calendar's farm animals and their activities and milk recordings, as the animal report reads them."""
+
 from datetime import datetime
 from typing import List, Optional, Union
 from pydantic import BaseModel, Field
 
 
 class AnimalGroup(BaseModel):
+    """The group an animal belongs to."""
     hasName: Optional[str] = None
 
 
 class HasAgriParcel(BaseModel):
+    """A reference to the parcel an animal is on."""
     id: str = Field(alias="@id")
 
 
 class Animal(BaseModel):
+    """A farm animal."""
     id: str = Field(alias="@id")
     nationalID: Optional[str] = None
     name: Optional[str] = ""
@@ -39,10 +44,9 @@ class MilkValue(BaseModel):
 
 
 class AnimalActivity(BaseModel):
-    """
-    Model for FarmCalendar AnimalActivity / AnimalLactatingActivity records.
-    Lactating-specific fields are only populated when the record comes from
-    the AnimalLactatingActivities endpoint.
+    """Model for FarmCalendar AnimalActivity / AnimalLactatingActivity records.
+
+    Lactating-specific fields are only populated when the record comes from the AnimalLactatingActivities endpoint.
     """
 
     type: str = Field(alias="@type", default="AnimalActivity")

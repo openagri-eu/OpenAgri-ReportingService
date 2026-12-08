@@ -1,3 +1,5 @@
+"""The charts in the reports: bars per irrigation and lines over time, in the reports' colours."""
+
 import io
 import os
 from typing import Sequence
@@ -20,9 +22,10 @@ def _rgb(colour):
 
 def bar_chart(points: Sequence[tuple], unit: str, kind: str = "irrigation",
               width_mm: float = 178, height_mm: float = 58) -> io.BytesIO:
-    """
-    A quiet bar chart for a report page: one bar per (date, value), the value written above each bar,
-    in the report's font and the colour of its kind of record. Returns a PNG.
+    """A quiet bar chart for a report page, as a PNG.
+
+    One bar per (date, value), the value written above each bar, in the report's font and the colour of its kind
+    of record.
     """
     with plt.rc_context({"font.family": "Lato", "font.size": 8, "axes.edgecolor": _rgb(DIVIDER),
                          "axes.labelcolor": _rgb(MUTED), "xtick.color": _rgb(MUTED), "ytick.color": _rgb(MUTED)}):

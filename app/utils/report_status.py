@@ -1,5 +1,4 @@
-"""
-Outcome of reports that are made in the background.
+"""Outcome of reports that are made in the background.
 
 The POST endpoints answer with the report id straight away and make the PDF afterwards, so a
 failure can't be sent back with that answer. Instead the reason is saved next to where the PDF
@@ -52,8 +51,7 @@ def read_failure(pdf_file_name: str) -> Optional[dict]:
 
 
 def run_report(task: Callable, pdf_file_name: str, **kwargs) -> None:
-    """
-    Make a report in the background and record why, if it fails.
+    """Make a report in the background and record why, if it fails.
 
     A failure raised as HTTPException keeps its message: 4xx becomes 422 (the report can't be
     made from what was asked or found), 5xx stays 500. Anything else is logged and recorded

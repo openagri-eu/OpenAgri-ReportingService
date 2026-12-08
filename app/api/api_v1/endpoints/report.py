@@ -1,3 +1,9 @@
+"""The report endpoints.
+
+Each POST checks the request, answers with the new report's id and makes the PDF in the background; GET
+/{report_id}/ returns the PDF, 202 while it is being made, or why it could not be made.
+"""
+
 import datetime
 import os
 import uuid
@@ -42,10 +48,10 @@ def _check_period(from_date: Optional[datetime.date], to_date: Optional[datetime
 
 
 def _checked_id(name: str, value: Optional[str]) -> Optional[str]:
-    """
-    A Farm Calendar id from the query string as a UUID, or None when it was left out.
-    Checked before the report is queued: ids end up in Farm Calendar URLs, and a malformed one
-    could only fail later, in the background.
+    """A Farm Calendar id from the query string as a UUID, or None when it was left out.
+
+    Checked before the report is queued: ids end up in Farm Calendar URLs, and a malformed one could only fail later, in
+    the background.
     """
     if value is None or not value.strip():
         return None
@@ -54,14 +60,16 @@ def _checked_id(name: str, value: Optional[str]) -> Optional[str]:
     except ValueError:
         raise HTTPException(
             status_code=422,
-            detail=f"{name} is not a valid Farm Calendar id; it must be a UUID such as 3fa85f64-5717-4562-b3fc-2c963f66afa6.",
+            detail=f"{name} is not a valid Farm Calendar id; it must be a UUID such as "
+                   "3fa85f64-5717-4562-b3fc-2c963f66afa6.",
         ) from None
 
 
 def _new_report(token, data: Optional[UploadFile] = None) -> tuple[str, str]:
-    """
-    A new report's id and file name (<owner>/<id>). The owner is the GateKeeper user, or the service's own
-    account without GateKeeper; then the records must be uploaded, as Farm Calendar can't be reached.
+    """A new report's id and file name (<owner>/<id>).
+
+    The owner is the GateKeeper user, or the service's own account without GateKeeper; then the records must be
+    uploaded, as Farm Calendar can't be reached.
     """
     uuid_v4 = str(uuid.uuid4())
     user_id = (
@@ -94,12 +102,9 @@ def retrieve_generated_pdf(
     report_id: str,
     token: Account,
 ):
-    """
-
-    Retrieve generated PDF file.
+    """Retrieve generated PDF file.
 
     202 while the report is being made; 422 or 500 with the reason ("detail") if it could not be made.
-
     """
     user_id = (
         decode_jwt_token(token)["user_id"]
@@ -131,10 +136,7 @@ async def generate_irrigation_report(
     to_date: datetime.date = None,
     parcel_id: str = None
 ):
-    """
-    Generates Irrigation Report PDF file
-
-    """
+    """Generates Irrigation Report PDF file."""
     _check_period(from_date, to_date)
     irrigation_id = _checked_id("irrigation_id", irrigation_id)
     parcel_id = _checked_id("parcel_id", parcel_id)
@@ -166,8 +168,8 @@ async def generate_generic_observation_report(
     to_date: datetime.date = None,
     parcel_id: str = None
 ):
-    """
-    Generates Observation Report PDF file
+    """Generates Observation Report PDF file.
+
     All Farm Calendar Observation Type values are possible as input
 
     """
@@ -207,8 +209,7 @@ async def generate_animal_report(
     to_date: datetime.date = None,
     parcel_id: str = None
 ):
-    """
-    Generates Animal Report PDF file
+    """Generates Animal Report PDF file.
 
     The animals are those on the parcel (parcel_id, or parcel) and matching the other filters,
     or the one farm_animal_id, which must then be on that parcel. from_date and to_date (both
@@ -258,10 +259,7 @@ async def generate_fertilization_report(
     to_date: datetime.date = None,
     parcel_id: str = None
 ):
-    """
-    Generates Fertilization Report PDF file
-
-    """
+    """Generates Fertilization Report PDF file."""
     _check_period(from_date, to_date)
     fertilization_id = _checked_id("fertilization_id", fertilization_id)
     parcel_id = _checked_id("parcel_id", parcel_id)
@@ -285,9 +283,9 @@ async def generate_fertilization_report(
 
 @router.get("/standalone-observation-report/{report_id}/", response_class=FileResponse)
 def retrieve_standalone_observation_pdf(report_id: str):
-    """
-    Retrieve a standalone-observation PDF. No authentication required —
-    matches the no-auth POST endpoint.
+    """Retrieve a standalone-observation PDF.
+
+    No authentication required — matches the no-auth POST endpoint.
     """
     file_path = f"{settings.PDF_DIRECTORY}standalone/{report_id}.pdf"
 
@@ -322,8 +320,7 @@ async def generate_standalone_observation_report(
     farm_contact_person: str = Form(""),
     farm_description: str = Form(""),
 ):
-    """
-    Generates an Observation Report PDF from a pure JSON-LD observation array.
+    """Generates an Observation Report PDF from a pure JSON-LD observation array.
 
     Unlike the other endpoints, no Farm Calendar lookups happen here and no
     authentication is required. Parcel and farm information must be supplied
@@ -377,10 +374,7 @@ async def generate_pesticides_report(
     to_date: datetime.date = None,
     parcel_id: str = None
 ):
-    """
-    Generates Pesticides Report PDF file
-
-    """
+    """Generates Pesticides Report PDF file."""
     _check_period(from_date, to_date)
     pesticide_id = _checked_id("pesticide_id", pesticide_id)
     parcel_id = _checked_id("parcel_id", parcel_id)
@@ -419,8 +413,7 @@ async def generate_field_notebook(
     # Quality certification — optional request body
     certification: Optional[QualityCertification] = None,
 ):
-    """
-    Generates a unified Field Notebook PDF for a farm parcel.
+    """Generates a unified Field Notebook PDF for a farm parcel.
 
     Combines all agronomic activities in chronological order, aligned with
     European Field Notebook (farm diary) requirements:

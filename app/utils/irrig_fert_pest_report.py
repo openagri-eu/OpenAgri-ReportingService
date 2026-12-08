@@ -1,3 +1,5 @@
+"""The irrigation, fertilisation and crop protection reports: one parcel's, all parcels', or one record."""
+
 import datetime as dt
 import json
 from dataclasses import dataclass
@@ -43,9 +45,7 @@ def parse_operations(
 ) -> Optional[
     List[IrrigationOperation | FertilizationOperation | CropProtectionOperation]
 ]:
-    """
-    Parse list of irrigation or fertilization operations from JSON data
-    """
+    """Parse list of irrigation or fertilization operations from JSON data."""
     schema = SOURCES[kind][1]
     try:
         return [schema.model_validate(item) for item in data]
@@ -95,19 +95,23 @@ class _OperationsReport:
     single_record: bool
 
     def clock_for(self, op) -> LocalTime:
+        """The local time of an operation's parcel: the report's own, unless it covers several parcels."""
         if self.ctx or self.one_parcel or not getattr(op, "operatedOn", None):
             return self.clock
         return self.names.parcel_clock(op.operatedOn)
 
     def start_of(self, op):
+        """When an operation started, in its parcel's local time; None when it has no start."""
         return self.clock_for(op)(op.hasStartDatetime) if op.hasStartDatetime else None
 
     def area_for(self, op) -> float:
+        """The area in hectares of an operation's parcel; 0 when unknown."""
         if self.ctx:
             return self.ctx.hectares
         return _parcel_area_ha(self.names, op.operatedOn) if getattr(op, "operatedOn", None) else 0.0
 
     def product_of(self, op) -> tuple[str, str]:
+        """(name, what it is) of the fertiliser or crop protection product an operation used."""
         if self.kind == "fertilisation":
             return self.names.product("fertilizers", op.usesFertilizer)
         return self.names.product("pest", op.usesPesticide)
@@ -124,7 +128,8 @@ def _operations_report(operations, kind, token, data_used, parcel_id, single_rec
     clock = ctx.clock if ctx else LocalTime()
     one_parcel = bool(ctx) or len(op_parcels) <= 1
 
-    operations = sorted(operations, key=lambda op: op.hasStartDatetime or dt.datetime.min.replace(tzinfo=dt.timezone.utc))
+    operations = sorted(operations,
+                        key=lambda op: op.hasStartDatetime or dt.datetime.min.replace(tzinfo=dt.timezone.utc))
     done = [op for op in operations if not op.hasStartDatetime or op.hasStartDatetime <= now]
     return _OperationsReport(kind, operations, done, names, now, ctx, clock, one_parcel, op_parcels, single_record)
 
@@ -161,8 +166,9 @@ def _single_record_tiles(r: _OperationsReport) -> list:
     else:
         product, what = r.product_of(op)
         tiles.append(("Product", product or DASH, what))
+        total = field_total(value, unit, r.area_for(op))
         tiles.append(("Rate" if r.kind == "fertilisation" else "Dose", amount(value, unit),
-                      (field_total(value, unit, r.area_for(op)) or "") + (" in all" if field_total(value, unit, r.area_for(op)) else "")))
+                      (total or "") + (" in all" if total else "")))
     return tiles
 
 
@@ -170,7 +176,8 @@ def _count_tile(r: _OperationsReport, label: str) -> tuple:
     """How many records were done, and over which days."""
     done = r.done
     return (label, str(len(done)),
-            span(r.start_of(done[0]), r.start_of(done[-1])) if len(done) > 1 else (day(r.start_of(done[0])) if done else ""))
+            span(r.start_of(done[0]), r.start_of(done[-1])) if len(done) > 1
+            else (day(r.start_of(done[0])) if done else ""))
 
 
 def _water_chart_points(r: _OperationsReport, totals: list) -> list:
@@ -300,7 +307,8 @@ def _records(pdf: ReportPDF, r: _OperationsReport) -> None:
                 "" if r.single_record or not rows else f"{len(rows)} {counted}", needs=pdf.needs_for(rows, widths))
     if rows:
         pdf.data_table(headings, rows, widths, aligns)
-        if r.kind != "irrigation" and any(per_hectare(op.hasAppliedAmount.unit) for op in r.operations if op.hasAppliedAmount):
+        per_ha = any(per_hectare(op.hasAppliedAmount.unit) for op in r.operations if op.hasAppliedAmount)
+        if r.kind != "irrigation" and per_ha:
             pdf.note("Totals are the rate times the parcel area, assuming the whole parcel was treated."
                      if r.kind == "protection" else "Totals are the rate times the parcel area.")
         if r.kind == "irrigation":
@@ -369,9 +377,9 @@ def create_pdf_from_operations(
     report_id: str = None,
     single_record: bool = False,
 ):
-    """
-    Create the PDF for irrigation, fertilisation or crop protection operations: one parcel's (with its
-    details and map), all parcels' (with a Parcel column), or a single record.
+    """Create the PDF for irrigation, fertilisation or crop protection operations.
+
+    One parcel's (with its details and map), all parcels' (with a Parcel column), or a single record.
     """
     report_title, record_title, _, _ = KINDS[kind]
     r = _operations_report(operations, kind, token, data_used, parcel_id, single_record)
@@ -405,9 +413,7 @@ def process_irrigation_fertilization_data(
     parcel_id: str = None,
     kind: str = "irrigation",
 ) -> None:
-    """
-    Process irrigation data and generate PDF report
-    """
+    """Process irrigation data and generate PDF report."""
     data_used = False
     url_use, _, kind_name = SOURCES[kind]
 
@@ -420,7 +426,8 @@ def process_irrigation_fertilization_data(
         if not json_data:
             raise HTTPException(
                 status_code=422,
-                detail=f"Couldn't read {kind_name} operation {operation_id} from Farm Calendar; it may have been deleted.",
+                detail=f"Couldn't read {kind_name} operation {operation_id} from Farm Calendar; "
+                       "it may have been deleted.",
             )
 
         json_data = [json_data]

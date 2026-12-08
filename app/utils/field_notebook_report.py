@@ -1,3 +1,5 @@
+"""The field notebook: everything recorded for a parcel in one document, for a farm's records and audits."""
+
 import datetime
 import logging
 import os
@@ -135,7 +137,8 @@ def _season_amount(e: dict, area_ha: float) -> str:
 def _season_row(e: dict, ha: float, names: Names, several_crops: bool, now) -> list[str]:
     what = {"start": "Start of cultivation", "end": "End of cultivation", "harvest": "Harvest"}.get(e["kind"])
     if e["kind"] == "planting":
-        what = "Sowing" if _from_seed(e) else "Planting" + (f" ({e['planting_from'].lower()})" if e["planting_from"] else "")
+        source = f" ({e['planting_from'].lower()})" if e["planting_from"] else ""
+        what = "Sowing" if _from_seed(e) else "Planting" + source
     lines = [f"**{what}**"]
     title = plain(e["title"])
     if title and not title.lower().startswith(what.lower().split(" (")[0]):
@@ -191,15 +194,19 @@ class _NotebookContext:
     sections: frozenset
 
     def start_of(self, op):
+        """When an operation started, in local time; None when it has no start."""
         return self.clock(op.hasStartDatetime) if op.hasStartDatetime else None
 
     def obs_time(self, o):
+        """When an observation was made, in local time."""
         return self.clock(o.hasStartDatetime or o.phenomenonTime)
 
 
 def _in_time_order(book: FieldNotebook, clock: LocalTime) -> tuple:
-    """The crop protection, fertilisation, irrigation and observation records in time order; none for a section
-    left out."""
+    """The crop protection, fertilisation, irrigation and observation records, each in time order.
+
+    A section left out of the notebook gives none.
+    """
 
     def start_of(op):
         return clock(op.hasStartDatetime) if op.hasStartDatetime else None
@@ -212,8 +219,10 @@ def _in_time_order(book: FieldNotebook, clock: LocalTime) -> tuple:
             return []
         return sorted(items or [], key=lambda x: key(x) or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc))
 
-    return (wanted("pesticides", book.pesticide_ops, start_of), wanted("fertilization", book.fertilization_ops, start_of),
-            wanted("irrigation", book.irrigation_ops, start_of), wanted("observations", book.observations, obs_time))
+    return (wanted("pesticides", book.pesticide_ops, start_of),
+            wanted("fertilization", book.fertilization_ops, start_of),
+            wanted("irrigation", book.irrigation_ops, start_of),
+            wanted("observations", book.observations, obs_time))
 
 
 def _notebook_context(book: FieldNotebook, token: str, parcel: Optional[ParcelContext]) -> _NotebookContext:
@@ -278,7 +287,8 @@ def _harvest_tile(done_harvests: list, ha: float, pesticide_ops: list) -> tuple:
 def _key_figures(pdf: ReportPDF, n: _NotebookContext) -> None:
     ctx = n.ctx
     done_plantings = [e for e in n.season if e["kind"] == "planting" and e["start"] and e["start"] <= n.now]
-    done_harvests = [e for e in n.season if e["kind"] == "harvest" and e["start"] and e["start"] <= n.now and e["produced"]]
+    done_harvests = [e for e in n.season
+                     if e["kind"] == "harvest" and e["start"] and e["start"] <= n.now and e["produced"]]
     tiles = []
     if ctx and ctx.area_m2:
         tiles.append(("Field area", hectares_text(ctx.area_m2), f"{ctx.area_m2:,.0f} m²"))
@@ -458,6 +468,7 @@ def create_field_notebook_pdf(
     report_id: str = None,
     parcel: ParcelContext = None,
 ) -> ReportPDF:
+    """The field notebook of a parcel, from records already read from Farm Calendar."""
     n = _notebook_context(notebook, token, parcel)
     pdf = ReportPDF("Field notebook", report_id=report_id, created=n.clock.today())
     pdf.add_page()
@@ -500,9 +511,7 @@ def process_field_notebook_data(
     include_pesticides: bool = True,
     include_observations: bool = True,
 ) -> None:
-    """
-    Fetch all field activity data for a parcel and generate a unified Field Notebook PDF.
-    """
+    """Fetch all field activity data for a parcel and generate a unified Field Notebook PDF."""
     if not settings.REPORTING_USING_GATEKEEPER:
         raise HTTPException(
             status_code=400,

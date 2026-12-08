@@ -1,3 +1,5 @@
+"""Drawing a parcel's map in a report: its boundary or its point, with a scale bar."""
+
 import io
 import logging
 import math
@@ -16,9 +18,9 @@ PARCEL_POINT_MARKER_RADIUS_MM = 2.5
 
 
 def place_centered_parcel_image(pdf, image_bytes: bytes, aspect: float):
-    """
-    Place a parcel image centered on the page at a fixed width; height
-    follows from aspect (pixel_width / pixel_height).
+    """Place a parcel image centered on the page at a fixed width.
+
+    The height follows from aspect (pixel_width / pixel_height).
     """
     pdf.ln(2)
     w = PARCEL_IMAGE_WIDTH_MM
@@ -30,10 +32,10 @@ def place_centered_parcel_image(pdf, image_bytes: bytes, aspect: float):
 
 
 def draw_pin_marker(pdf, tip_x: float, tip_y: float, radius_mm: float = PARCEL_POINT_MARKER_RADIUS_MM) -> None:
-    """
-    Draw a classic map pin (teardrop) with its tip - the exact location -
-    at (tip_x, tip_y) and its round head above it, built from tangent lines
-    and a circular arc rather than an icon file, so it scales cleanly.
+    """Draw a classic map pin (teardrop) with its tip, the exact location, at (tip_x, tip_y).
+
+    Its round head is above the tip, built from tangent lines and a circular arc rather than an icon file, so it
+    scales cleanly.
     """
     distance_to_tip = 2.4 * radius_mm
     tangent_angle = math.acos(1 / 2.4)
@@ -55,7 +57,8 @@ def draw_pin_marker(pdf, tip_x: float, tip_y: float, radius_mm: float = PARCEL_P
         path.style.stroke_width = 0.25
         path.move_to(tip_x, tip_y)
         path.line_to(*tangent_left)
-        path.arc_to(rx=radius_mm, ry=radius_mm, rotation=0, large_arc=True, positive_sweep=True, x=tangent_right[0], y=tangent_right[1])
+        path.arc_to(rx=radius_mm, ry=radius_mm, rotation=0, large_arc=True, positive_sweep=True,
+                    x=tangent_right[0], y=tangent_right[1])
         path.line_to(tip_x, tip_y)
         path.close()
 
@@ -65,9 +68,9 @@ def draw_pin_marker(pdf, tip_x: float, tip_y: float, radius_mm: float = PARCEL_P
 
 
 def render_parcel_point_image(pdf, lat: float, lon: float) -> bool:
-    """
-    Render an OSM map centered on (lat, lon) with a pin marker, for when no
-    parcel boundary is available - only a single point location is known.
+    """Render an OSM map centered on (lat, lon) with a pin marker.
+
+    For when no parcel boundary is available, only a single point location.
     """
     try:
         bbox = compute_point_bbox(lat, lon, target_aspect_ratio=PARCEL_IMAGE_ASPECT_RATIO)
@@ -122,10 +125,10 @@ def _scale_bar(pdf, x: float, y: float, w_mm: float, metres_wide: float) -> None
 
 def draw_parcel_map(pdf, wkt: str | None, lat: float | None, lon: float | None,
                     x: float, y: float, w: float) -> float:
-    """
-    The parcel on an OpenStreetMap map at (x, y), w mm wide: the boundary outlined in the dashboard's
-    blue (a pin when only the parcel's point is known), a scale bar and the map credit OpenStreetMap's
-    licence requires. Returns the height used, or 0 when no map could be made (nothing is drawn then).
+    """The parcel on an OpenStreetMap map at (x, y), w mm wide; returns the height used.
+
+    The boundary is outlined in the dashboard's blue (a pin when only the parcel's point is known), with a scale
+    bar and the map credit OpenStreetMap's licence requires. 0 when no map could be made (nothing is drawn then).
     """
     from utils.report_style import DARK, PRIMARY, DIVIDER, MUTED, SANS
 

@@ -1,3 +1,5 @@
+"""The animal report: a herd on a parcel, or one animal, with activities and milk recordings."""
+
 import json
 import logging
 import os
@@ -23,9 +25,7 @@ logger = logging.getLogger(__name__)
 
 
 def parse_animal_data(data: Union[List[dict], str]) -> Optional[List[Animal]]:
-    """
-    Parse list of animal records from JSON data
-    """
+    """Parse list of animal records from JSON data."""
     try:
         res = [Animal.model_validate(item) for item in data]
         return res
@@ -42,10 +42,9 @@ def _animal_parcel_id(animal: Animal) -> Optional[str]:
 
 
 def _fetch_animal_activities(animal_id: str, token: dict[str, str], params: dict) -> list:
-    """
-    Fetch AnimalActivity and AnimalLactatingActivity records for a FarmAnimal.
-    Each raw record is tagged with which endpoint it came from (is_lactating).
-    Returns [] on any failure.
+    """Fetch AnimalActivity and AnimalLactatingActivity records for a FarmAnimal.
+
+    Each raw record is tagged with which endpoint it came from (is_lactating). Returns [] on any failure.
 
     AnimalLactatingActivity is a subclass of AnimalActivity (Django multi-table
     inheritance, sharing the same primary key as its parent row), so every
@@ -157,7 +156,8 @@ def _animal_label(animal: Animal) -> str:
 
 
 def _species_text(animal: Animal) -> str:
-    return " ".join(p for p in (plain(animal.breed), plain(animal.species).lower() if animal.breed else plain(animal.species)) if p)
+    species = plain(animal.species).lower() if animal.breed else plain(animal.species)
+    return " ".join(p for p in (plain(animal.breed), species) if p)
 
 
 @dataclass
@@ -177,9 +177,11 @@ class _AnimalReport:
     herd: list
 
     def local(self, value):
+        """A time in the report's local time; None when there is none."""
         return self.clock(value) if value else None
 
     def machinery(self, refs) -> str:
+        """The names of the machines used, else their ids, comma-separated."""
         names = []
         for ref in refs or []:
             m_id = (ref.get("@id") or "").split(":")[-1]
@@ -187,9 +189,11 @@ class _AnimalReport:
         return ", ".join(n for n in names if n)
 
     def done_milk(self) -> list:
+        """The milk recordings already made (not planned), with their animals."""
         return [(a, m) for a, m in self.milk if not m.hasStartDatetime or m.hasStartDatetime <= self.now]
 
     def activity_row(self, act, animal=None) -> list:
+        """A row of an activity table; with `animal`, it has an Animal column."""
         when = span(self.local(act.hasStartDatetime), self.local(act.hasEndDatetime), with_times=True)
         if act.hasStartDatetime and act.hasStartDatetime > self.now:
             when += "\nPlanned"
@@ -202,8 +206,10 @@ class _AnimalReport:
 
 
 def _activities_by_kind(animals, animal_activities_by_animal: dict, herd_activities: list) -> tuple[list, list, list]:
-    """(activities, milk recordings, herd activities) in time order; a herd activity also recorded for an animal is
-    left out of the herd's."""
+    """(activities, milk recordings, herd activities), each in time order.
+
+    A herd activity also recorded for an animal is left out of the herd's.
+    """
     activities, milk = [], []
     for animal in animals:
         for act in animal_activities_by_animal.get(animal.id, []):
@@ -221,7 +227,8 @@ def _activities_by_kind(animals, animal_activities_by_animal: dict, herd_activit
     return activities, milk, herd
 
 
-def _animal_report(animals, token, animal_activities_by_animal, machine_names, herd_activities, parcel_id) -> _AnimalReport:
+def _animal_report(animals, token, animal_activities_by_animal, machine_names, herd_activities,
+                   parcel_id) -> _AnimalReport:
     now = dt.datetime.now(dt.timezone.utc)
     parcel_ids = {_animal_parcel_id(a) for a in animals if _animal_parcel_id(a)}
     if not parcel_id and len(parcel_ids) == 1:
@@ -256,7 +263,8 @@ def _single_animal_tiles(r: _AnimalReport, period: str) -> list:
         last = done_milk[-1][1]
         tiles.append(("Lactation", _count_text(last.hasLactationNumber),
                       f"{_count_text(last.hasDaysInMilk)} days in milk" if last.hasDaysInMilk else ""))
-        tiles.append(("Latest milk yield", f"{_value_text(last.hasMilkYield)} {unit_text(last.hasMilkYield.unit) if last.hasMilkYield else ''}".strip(),
+        unit = unit_text(last.hasMilkYield.unit) if last.hasMilkYield else ''
+        tiles.append(("Latest milk yield", f"{_value_text(last.hasMilkYield)} {unit}".strip(),
                       day(r.local(last.hasStartDatetime))))
     else:
         tiles.append(("Activities", str(len(r.activities)), period))
@@ -268,8 +276,10 @@ def _herd_tiles(r: _AnimalReport) -> list:
     species = {}
     for a in animals:
         species[plain(a.species) or "Other"] = species.get(plain(a.species) or "Other", 0) + 1
-    tiles = [("Animals", str(len(animals)), ", ".join(f"{n} {s.lower()}" for s, n in sorted(species.items(), key=lambda kv: -kv[1])))]
-    groups = {a.isMemberOfAnimalGroup.hasName for a in animals if a.isMemberOfAnimalGroup and a.isMemberOfAnimalGroup.hasName}
+    by_count = sorted(species.items(), key=lambda kv: -kv[1])
+    tiles = [("Animals", str(len(animals)), ", ".join(f"{n} {s.lower()}" for s, n in by_count))]
+    groups = {a.isMemberOfAnimalGroup.hasName for a in animals
+              if a.isMemberOfAnimalGroup and a.isMemberOfAnimalGroup.hasName}
     tiles.append(("Groups", str(len(groups)), ", ".join(sorted(groups))))
     tiles.append(("Milk recordings", str(len(done_milk)),
                   f"{len({a.id for a, _ in done_milk})} animals" if done_milk else ""))
@@ -320,10 +330,15 @@ def _the_animal(pdf: ReportPDF, r: _AnimalReport) -> None:
 def _herd_table(pdf: ReportPDF, r: _AnimalReport) -> None:
     today = r.today
     rows = []
-    for a in sorted(r.animals, key=lambda a: (plain(a.isMemberOfAnimalGroup.hasName) if a.isMemberOfAnimalGroup else "", _animal_label(a))):
+    def group_then_name(a):
+        return (plain(a.isMemberOfAnimalGroup.hasName) if a.isMemberOfAnimalGroup else "", _animal_label(a))
+
+    for a in sorted(r.animals, key=group_then_name):
+        age = f"\n{_age(a.birthdate, today)}" if _age(a.birthdate, today) else ""
         rows.append([f"**{_animal_label(a)}**" + (f"\n{plain(a.nationalID)}" if a.nationalID and a.name else ""),
-                     _species_text(a) or DASH, SEX.get(a.sex, DASH) + (", castrated" if a.isCastrated and SEX.get(a.sex) else ""),
-                     (day(a.birthdate) + (f"\n{_age(a.birthdate, today)}" if _age(a.birthdate, today) else "")) if a.birthdate else DASH,
+                     _species_text(a) or DASH,
+                     SEX.get(a.sex, DASH) + (", castrated" if a.isCastrated and SEX.get(a.sex) else ""),
+                     (day(a.birthdate) + age) if a.birthdate else DASH,
                      plain(a.isMemberOfAnimalGroup.hasName) if a.isMemberOfAnimalGroup else DASH])
     widths = (48, 44, 22, 28, 36)
     pdf.section("Animals", "animals", f"{len(rows)} animals", needs=pdf.needs_for(rows, widths))
@@ -350,7 +365,8 @@ def _animal_activities(pdf: ReportPDF, r: _AnimalReport) -> None:
     if rows:
         pdf.data_table(headings, rows, widths, ["LEFT"] * len(widths))
     else:
-        pdf.nothing("No activities were recorded for " + ("this animal" if single else "these animals") + " in this period.")
+        pdf.nothing("No activities were recorded for " + ("this animal" if single else "these animals")
+                    + " in this period.")
 
 
 def _milk_row(r: _AnimalReport, animal, m) -> list:
@@ -439,8 +455,7 @@ def process_animal_data(
     to_date: datetime.date = None,
     farm_animal_id: str = None,
 ) -> None:
-    """
-    Process animal data and generate PDF report
+    """Process animal data and generate PDF report.
 
     The animals are the one farm_animal_id, the Farm Calendar list matching `params`
     (parcel, animal_group, name, status), or the uploaded `data`. The parcel in `params`

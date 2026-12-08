@@ -1,3 +1,5 @@
+"""Helpers for the reports: date filters for Farm Calendar, tokens, and the older PDF layout."""
+
 import datetime
 import logging
 import os
@@ -33,6 +35,7 @@ def notify_stress_test_callback(pdf_file_name: str):
 
 
 def add_fonts(pdf):
+    """Adds FreeSerif (regular and bold) to a PDF of the older layout."""
     fonts_folder_path = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "fonts"
     )
@@ -46,7 +49,9 @@ def add_fonts(pdf):
 
 
 class EX(FPDF):
+    """The older PDF layout, used by the standalone observation report: logo header and EU funding footer."""
     def header(self):
+        """The logo at the top right."""
         image_path = os.path.join(settings.PROJECT_ROOT, "assets", "logo.png")
         self.image(
             image_path,
@@ -56,12 +61,18 @@ class EX(FPDF):
         )
 
     def footer(self):
+        """The EU flag and funding note."""
         self.set_y(-15)
         self.set_font("FreeSerif", "", 7)
-        acknowledgement_text = """
-            \tOpenAgri has received funding from the EU's Horizon Europe research and  innovation programme under Grant Agreement no. 101134083. This output reflects
-            only the author's view and the European Commission cannot be held responsible for any use that may be made of the information contained therein.
-        """
+        acknowledgement_text = (
+            "\n"
+            "            \tOpenAgri has received funding from the EU's Horizon Europe research"
+            " and  innovation programme under Grant Agreement no. 101134083. This output "
+            "reflects\n"
+            "            only the author's view and the European Commission cannot be held "
+            "responsible for any use that may be made of the information contained therein.\n"
+            "        "
+        )
         image_path = os.path.join(settings.PROJECT_ROOT, "assets", "eu.png")
         self.image(image_path, x=self.x, y=self.y, w=20)
         self.set_x(self.get_x()+10)
@@ -69,8 +80,7 @@ class EX(FPDF):
 
 
 def decode_jwt_token(token: str) -> dict:
-    """
-    Decode JWT token
+    """Decode JWT token.
 
     :param token: JWT token (str)
 
@@ -81,8 +91,7 @@ def decode_jwt_token(token: str) -> dict:
 
 
 def farm_calendar_to_date(to_date: datetime.date) -> str:
-    """
-    Farm Calendar's toDate filter for a report that runs up to and including `to_date`.
+    """Farm Calendar's toDate filter for a report that runs up to and including `to_date`.
 
     Farm Calendar keeps activities that start on or before toDate and reads a bare date as
     midnight at the start of that day, so "toDate=2026-12-04" would leave out everything later
@@ -111,10 +120,7 @@ def decode_dates_filters(
 def get_farm_operation_data(
     id: str, token: dict[str, str], params: dict, observations: list, materials: list
 ):
-    """
-    Fetches observations and material-related data for a farm operation.
-
-    """
+    """Fetches observations and material-related data for a farm operation."""
     base_url = settings.REPORTING_FARMCALENDAR_BASE_URL
     urls = settings.REPORTING_FARMCALENDAR_URLS
 

@@ -1,3 +1,5 @@
+"""Dependencies shared by the endpoints: the database session and the signed-in account."""
+
 import logging
 from typing import Annotated, Generator
 
@@ -21,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 def get_db() -> Generator:
+    """A database session for one request, closed when the request is done."""
     db = SessionLocal()
     try:
         yield db
@@ -31,6 +34,10 @@ def get_db() -> Generator:
 def get_current_user(
     db: Annotated[Session, Depends(get_db)], token: Annotated[str, Depends(reusable_oauth2)]
 ):
+    """The signed-in account: the bearer token once GateKeeper accepts it, or the own user without GateKeeper.
+
+    A GateKeeper that can't be reached gets 503; a token it refuses gets 400.
+    """
     try:
         if settings.REPORTING_USING_GATEKEEPER:
             try:

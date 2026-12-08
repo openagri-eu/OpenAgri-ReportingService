@@ -1,3 +1,5 @@
+"""A parcel boundary in WKT, read into rings of points, and the map area around it."""
+
 import math
 from typing import List, Tuple
 
@@ -7,14 +9,14 @@ KM_PER_DEGREE_LAT = 111.32
 
 
 class ParcelGeometryException(Exception):
+    """A parcel boundary that can't be read or isn't a polygon."""
     pass
 
 
 def parse_wkt_rings(wkt_str: str) -> List[List[Tuple[float, float]]]:
-    """
-    Parse a WKT Polygon/MultiPolygon into a list of exterior rings, each a
-    list of (lon, lat) tuples. Raises ParcelGeometryException on invalid or
-    unsupported input.
+    """Parse a WKT Polygon/MultiPolygon into a list of exterior rings, each a list of (lon, lat) tuples.
+
+    Raises ParcelGeometryException on invalid or unsupported input.
     """
     try:
         geom = shapely_wkt.loads(wkt_str)
@@ -39,9 +41,7 @@ def compute_padded_bbox(
     padding_ratio: float = 0.15,
     target_aspect_ratio: float = 4 / 3,
 ) -> Tuple[float, float, float, float]:
-    """
-    Returns (min_lon, min_lat, max_lon, max_lat) padded by padding_ratio on
-    each side.
+    """Returns (min_lon, min_lat, max_lon, max_lat) padded by padding_ratio on each side.
 
     The bbox is always widened (never shrunk) to force its real-world km
     ratio to exactly target_aspect_ratio, landscape, regardless of the
@@ -81,10 +81,10 @@ def compute_point_bbox(
     radius_m: float = 150.0,
     target_aspect_ratio: float = 4 / 3,
 ) -> Tuple[float, float, float, float]:
-    """
-    Returns a landscape bbox (min_lon, min_lat, max_lon, max_lat) of radius_m
-    (half-height, in meters) centered on (lat, lon) - used when only a point
-    location is known, with no parcel boundary to fit.
+    """Returns a landscape bbox (min_lon, min_lat, max_lon, max_lat) centered on (lat, lon).
+
+    radius_m is its half-height, in meters. Used when only a point location is known, with no parcel boundary
+    to fit.
     """
     km_per_degree_lon = KM_PER_DEGREE_LAT * math.cos(math.radians(lat)) or 1e-9
     half_lat_deg = (radius_m / 1000) / KM_PER_DEGREE_LAT

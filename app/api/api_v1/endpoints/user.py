@@ -1,3 +1,5 @@
+"""The service's own accounts, used when it runs without GateKeeper: register, look up and delete."""
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from typing import Annotated, Any
@@ -19,9 +21,7 @@ router = APIRouter()
 def register(
     user_information: UserCreate, db: Annotated[Session, Depends(deps.get_db)]
 ) -> Message:
-    """
-    Registration API for the service.
-    """
+    """Registration API for the service."""
     if settings.REPORTING_USING_GATEKEEPER:
         raise HTTPException(
             status_code=400, detail="Registration is not possible with gatekeeper."
@@ -55,9 +55,7 @@ def register(
 
 @router.get("/me/", response_model=UserMe)
 def get_me(current_user: Annotated[User, Depends(deps.get_current_user)]) -> Any:
-    """
-    Returns user email
-    """
+    """Returns user email."""
     if settings.REPORTING_USING_GATEKEEPER:
         raise HTTPException(
             status_code=400, detail="This API can't be called when gatekeeper is used."
@@ -70,9 +68,7 @@ def delete_user(
     current_user: Annotated[User, Depends(deps.get_current_user)],
     db: Annotated[Session, Depends(deps.get_db)],
 ) -> Message:
-    """
-    Delete self from system.
-    """
+    """Delete self from system."""
     if settings.REPORTING_USING_GATEKEEPER:
         raise HTTPException(
             status_code=400, detail="This API can't be called when gatekeeper is used."

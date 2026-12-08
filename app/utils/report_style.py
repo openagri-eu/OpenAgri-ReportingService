@@ -1,7 +1,8 @@
-"""
-The look shared by every PDF report: Lato fonts, the dashboard's colours, the page header and footer,
-a title block, key figures, section titles, tables, notes, a season timeline, and the date and number
-formats. Colours follow the dashboard (OpenAgri-UserDashboard, src/theme/colors.tsx).
+"""The look shared by every PDF report.
+
+Lato fonts, the dashboard's colours, the page header and footer, a title block, key figures, section titles,
+tables, notes, a season timeline, and the date and number formats. Colours follow the dashboard
+(OpenAgri-UserDashboard, src/theme/colors.tsx).
 """
 import datetime as dt
 import logging
@@ -103,6 +104,7 @@ class LocalTime:
         return dt.datetime.now(self.tz).date()
 
     def __call__(self, value):
+        """A time converted to this local time; None when there is none."""
         if value is None or not isinstance(value, dt.datetime):
             return value
         if value.tzinfo is None:
@@ -127,14 +129,14 @@ def as_datetime(value) -> Optional[dt.datetime]:
 
 
 def day(value) -> str:
-    """4 Dec 2026"""
+    """A date such as 4 Dec 2026."""
     if value is None:
         return DASH
     return f"{value.day} {MONTHS[value.month - 1]} {value.year}"
 
 
 def day_long(value) -> str:
-    """4 December 2026"""
+    """A date such as 4 December 2026."""
     if value is None:
         return DASH
     return f"{value.day} {MONTHS_LONG[value.month - 1]} {value.year}"
@@ -196,6 +198,7 @@ def unit_text(unit: Optional[str]) -> str:
 
 
 def amount(value, unit: Optional[str] = None) -> str:
+    """A number with its unit, such as "250 m³/ha"."""
     if value is None or value == "":
         return DASH
     text = number(value)
@@ -203,6 +206,7 @@ def amount(value, unit: Optional[str] = None) -> str:
 
 
 def per_hectare(unit: Optional[str]) -> bool:
+    """Whether a unit is per hectare."""
     return bool(unit) and bool(re.search(r"/\s*(ha|hectares?)$", str(unit).strip(), flags=re.IGNORECASE))
 
 
@@ -238,6 +242,7 @@ def plain(text) -> str:
 
 
 def hectares_text(area_m2) -> str:
+    """An area in m² as hectares, such as "4.32 ha"."""
     try:
         area = float(area_m2)
     except (TypeError, ValueError):
@@ -251,6 +256,7 @@ def hectares_text(area_m2) -> str:
 
 
 def add_report_fonts(pdf: FPDF) -> None:
+    """Adds the reports' fonts (Lato) to a PDF."""
     for style, name in (("", "Regular"), ("B", "Bold"), ("I", "Italic"), ("BI", "BoldItalic")):
         pdf.add_font(SANS, style, os.path.join(FONT_DIR, f"Lato-{name}.ttf"))
     pdf.add_font(SEMIBOLD, "", os.path.join(FONT_DIR, "Lato-Semibold.ttf"))
@@ -275,6 +281,10 @@ class ReportPDF(FPDF):
 
     # page furniture --------------------------------------------------------
     def header(self):
+        """The logo with the report's kind, date and id on the first page.
+
+        The other pages get a smaller logo and the running title.
+        """
         logo = os.path.join(settings.PROJECT_ROOT, "assets", "logo.png")
         if self.page_no() == 1:
             self.image(logo, x=LEFT, y=12, w=36)
@@ -293,6 +303,7 @@ class ReportPDF(FPDF):
         self.set_y(25)
 
     def footer(self):
+        """The EU funding note, the page number and the date the report was made."""
         y = self.h - 17
         self.set_draw_color(*DIVIDER)
         self.set_line_width(0.25)
@@ -313,6 +324,7 @@ class ReportPDF(FPDF):
 
     # small helpers ---------------------------------------------------------
     def text_at(self, x, y, text, size, style="", color=TEXT, w=0, align="L", family=SANS, spacing=0.0):
+        """Writes text at a position, in the reports' fonts and colours."""
         self.set_xy(x, y)
         self.set_font(family, style, size)
         self.set_text_color(*color)
@@ -332,17 +344,21 @@ class ReportPDF(FPDF):
         return size
 
     def space_left(self) -> float:
+        """How much room is left on the page, in mm."""
         return self.h - BOTTOM_MARGIN - self.get_y()
 
     def keep_space(self, needed: float) -> None:
+        """Starts a new page unless `needed` mm are left, so a heading isn't left alone at the bottom."""
         if self.space_left() < needed:
             self.add_page()
 
     def dot(self, cx, cy, r, color):
+        """Draws a filled circle."""
         self.set_fill_color(*color)
         self.ellipse(cx - r, cy - r, 2 * r, 2 * r, style="F")
 
     def diamond(self, cx, cy, r, color):
+        """Draws a filled diamond."""
         self.set_fill_color(*color)
         self.polygon([(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)], style="F")
 
@@ -398,6 +414,7 @@ class ReportPDF(FPDF):
         self.set_y(y + h + 7)
 
     def heading(self, text: str, needs: float = 20) -> None:
+        """A section heading, on a new page unless `needs` mm are left under it."""
         self.keep_space(needs)
         y = self.get_y()
         self.text_at(LEFT, y, text, 11, "B")
@@ -440,7 +457,9 @@ class ReportPDF(FPDF):
     def data_table(self, headings: Sequence[str], rows: Sequence[Sequence[str]], widths: Sequence[float],
                    aligns: Sequence[str], font_size: float = 8.8) -> None:
         """A light table: tinted heading row, a hairline between rows, every other row shaded.
-        Cells may use **bold** for the main value; record texts must go through plain() first."""
+
+        Cells may use **bold** for the main value; record texts must go through plain() first.
+        """
         if not rows:
             return
         self.set_font(SANS, "", font_size)
@@ -464,6 +483,7 @@ class ReportPDF(FPDF):
         self.ln(1.5)
 
     def note(self, text: str) -> None:
+        """A short note under a table, in small grey italics."""
         self.set_x(LEFT)
         self.set_font(SANS, "I", 7.6)
         self.set_text_color(*MUTED)
@@ -471,6 +491,7 @@ class ReportPDF(FPDF):
         self.ln(2)
 
     def paragraph(self, text: str, size: float = 9, color=TEXT) -> None:
+        """A paragraph of text over the full width."""
         self.set_x(LEFT)
         self.set_font(SANS, "", size)
         self.set_text_color(*color)
@@ -501,10 +522,10 @@ class ReportPDF(FPDF):
         return y
 
     def timeline(self, lanes: Sequence[dict], title: str = "Season at a glance") -> None:
-        """
-        One row per kind of record on a month scale. A lane is
-        {"label", "kind", "events": [{"when": datetime, "marker": "dot"|"diamond", "label": str|None,
-        "kind": str|None}], "band": (start, end) or None}.
+        """One row per kind of record on a month scale.
+
+        A lane is {"label", "kind", "events": [{"when": datetime, "marker": "dot"|"diamond", "label": str|None, "kind":
+        str|None}], "band": (start, end) or None}.
         """
         moments = [e["when"] for lane in lanes for e in lane.get("events", []) if e.get("when")]
         moments += [m for lane in lanes for m in (lane.get("band") or ()) if m]
@@ -538,8 +559,8 @@ class ReportPDF(FPDF):
             self.line(X(m), top - 1, X(m), bottom)
             if i < len(months) - 1 and i % step == 0:
                 label = MONTHS[m.month - 1] + (f" {m.year}" if m.month == 1 or i == 0 else "")
-                self.text_at(X(m), bottom + 1.2, label, 6.8, color=MUTED, w=X(months[min(i + step, len(months) - 1)]) - X(m),
-                             align="C")
+                width = X(months[min(i + step, len(months) - 1)]) - X(m)
+                self.text_at(X(m), bottom + 1.2, label, 6.8, color=MUTED, w=width, align="C")
         for i, lane in enumerate(lanes):
             cy = top + lane_h * i + lane_h / 2
             self.text_at(LEFT, cy - 1.6, lane["label"], 8, color=TEXT, w=label_w - 2)

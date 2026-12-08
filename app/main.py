@@ -1,3 +1,5 @@
+"""The FastAPI application: registration with GateKeeper at start-up, CORS and the API routes."""
+
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -9,6 +11,7 @@ from init_gatekeeper import register_apis_to_gatekeeper
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    """At start-up, with GateKeeper: registers the report endpoints there."""
     if settings.REPORTING_USING_GATEKEEPER:
         register_apis_to_gatekeeper()
     yield

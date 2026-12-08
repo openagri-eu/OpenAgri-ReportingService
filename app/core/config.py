@@ -1,3 +1,5 @@
+"""The service's settings, read from the environment, and the time limits of its outside calls."""
+
 from pydantic import field_validator
 from pydantic_settings import BaseSettings
 from password_validator import PasswordValidator
@@ -12,6 +14,7 @@ FARM_CALENDAR_TIMEOUT_SECONDS = 60
 
 
 class Settings(BaseSettings):
+    """Every setting of the service; each can be set by an environment variable of the same name."""
     PROJECT_ROOT: str = path.dirname(path.dirname(path.realpath(__file__)))
 
     REPORTING_GATEKEEPER_USERNAME: Optional[str] = None
@@ -73,6 +76,7 @@ class Settings(BaseSettings):
     @field_validator("SQLALCHEMY_DATABASE_URI", mode="before")
     @classmethod
     def assemble_db_connection(cls, v: Optional[str], info) -> Any:
+        """The database URL: the one given, else one built from the REPORTING_POSTGRES_* settings."""
         if isinstance(v, str):
             return v
         # Built from the settings above (defaults included), which are validated before this field.

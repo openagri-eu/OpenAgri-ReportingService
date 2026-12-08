@@ -1,3 +1,5 @@
+"""Registering the report endpoints with GateKeeper at start-up, so GateKeeper can pass requests on."""
+
 import logging
 
 import requests
@@ -12,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 def endpoints_to_register():
+    """Every (path, methods) of the report router, the paths under /openagri-report."""
     # Every route of the report router, under its prefix. The routes are read from the router itself, because
     # FastAPI 0.13x and later no longer copies routes into a router that includes them.
     return [("/openagri-report" + route.path, route.methods) for route in report.router.routes]
@@ -29,6 +32,11 @@ def _logout(refresh: str) -> None:
 
 
 def register_apis_to_gatekeeper():
+    """Signs in to GateKeeper, registers every report endpoint and signs out.
+
+    A GateKeeper that can't be reached or refuses the sign-in is logged and the service starts all the same, without
+    its endpoints registered; a refused endpoint is logged and the others are still registered.
+    """
     try:
         at = requests.post(
             url=settings.REPORTING_GATEKEEPER_BASE_URL + "api/login/",
