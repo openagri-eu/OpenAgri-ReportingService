@@ -95,11 +95,11 @@ class TestReportLayouts(TestCase):
         return pdf.pages_count
 
     def test_field_notebook(self):
-        from schemas import CropProtectionOperation, FertilizationOperation, IrrigationOperation
+        from schemas import CropProtectionOperation, FertilizationOperation, IrrigationOperation, QualityCertification
         from utils import field_notebook_report as fn
 
-        pdf = fn.create_field_notebook_pdf(
-            parcel_id="p1", token="t", parcel=_parcel_context(),
+        notebook = fn.FieldNotebook(
+            parcel_id="p1",
             pesticide_ops=[CropProtectionOperation.model_validate(_op("CropProtectionOperation", "2026-04-10T06:30:00Z", 1, "l/ha"))],
             fertilization_ops=[FertilizationOperation.model_validate(_op("FertilizationOperation", "2026-02-20T06:30:00Z", 200, "kg/ha", hasApplicationMethod="Broadcast"))],
             irrigation_ops=[IrrigationOperation.model_validate(_op("IrrigationOperation", "2026-05-12T06:30:00Z", 250, "m3/hectare", usesIrrigationSystem="drip"))],
@@ -111,8 +111,9 @@ class TestReportLayouts(TestCase):
                              "productionAmount": {"hasValue": 18.57, "unit": "t"}}],
                 "end": [{"title": "End", "hasStartDatetime": "2026-06-30T06:30:00Z"}],
             },
-            cert_type="GLOBALG.A.P.", cert_issue_date="2026-03-01",
+            certification=QualityCertification(cert_type="GLOBALG.A.P.", cert_issue_date="2026-03-01"),
         )
+        pdf = fn.create_field_notebook_pdf(notebook, token="t", parcel=_parcel_context())
         assert self._save(pdf) >= 2
 
     def test_irrigation_report_for_one_parcel_and_for_all(self):

@@ -277,8 +277,7 @@ async def generate_fertilization_report(
         to_date=to_date,
         operation_id=fertilization_id,
         parcel_id=parcel_id,
-        irrigation_flag=False,
-        fertilization_flag=True
+        kind="fertilisation",
     )
 
     return PDF(uuid=uuid_v4)
@@ -399,8 +398,7 @@ async def generate_pesticides_report(
         to_date=to_date,
         operation_id=pesticide_id,
         parcel_id=parcel_id,
-        irrigation_flag=False,
-        pesticides_flag= True
+        kind="protection",
     )
 
     return PDF(uuid=uuid_v4)
@@ -460,12 +458,7 @@ async def generate_field_notebook(
         include_fertilization=include_fertilization,
         include_pesticides=include_pesticides,
         include_observations=include_observations,
-        cert_type=certification.cert_type if certification else None,
-        cert_number=certification.cert_number if certification else None,
-        cert_issuing_body=certification.cert_issuing_body if certification else None,
-        cert_issue_date=certification.cert_issue_date if certification else None,
-        cert_expiry_date=certification.cert_expiry_date if certification else None,
-        cert_notes=certification.cert_notes if certification else None,
+        certification=certification,
     )
 
     return PDF(uuid=uuid_v4)

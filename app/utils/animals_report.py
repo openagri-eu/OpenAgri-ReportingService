@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+from dataclasses import dataclass
 from typing import List, Union
 
 from fastapi import HTTPException
@@ -9,10 +10,9 @@ from core import settings
 from utils import decode_dates_filters, notify_stress_test_callback
 from schemas.animals import *
 import datetime as dt
-from utils.farm_calendar_report import geolocator
 from utils.generate_aggregation_data import line_chart
 from utils.json_handler import make_get_request
-from utils.report_context import farm_and_parcel, load_parcel
+from utils.report_context import farm_and_parcel, geolocator, load_parcel
 from utils.report_style import (
     CONTENT_WIDTH, DASH, LEFT, LocalTime, ReportPDF, day, day_long, number, period_text, plain, span, unit_text,
 )
@@ -160,42 +160,50 @@ def _species_text(animal: Animal) -> str:
     return " ".join(p for p in (plain(animal.breed), plain(animal.species).lower() if animal.breed else plain(animal.species)) if p)
 
 
-def create_pdf_from_animals(
-    animals: List[Animal],
-    token: dict[str, str],
-    animal_activities_by_animal: dict[str, List[AnimalActivity]] = None,
-    machine_names: dict[str, str] = None,
-    from_date=None,
-    to_date=None,
-    herd_activities: List[AnimalActivity] = None,
-    parcel_id: str = None,
-    report_id: str = None,
-):
-    """The animal report: a herd on a parcel, or one animal, with their activities and milk recordings."""
-    animal_activities_by_animal = animal_activities_by_animal or {}
-    machine_names = machine_names or {}
-    herd_activities = herd_activities or []
-    now = dt.datetime.now(dt.timezone.utc)
-    single = len(animals) == 1
+@dataclass
+class _AnimalReport:
+    """What every part of an animal report needs: the animals, their activities and milk recordings, the clock."""
 
-    parcel_ids = {_animal_parcel_id(a) for a in animals if _animal_parcel_id(a)}
-    if not parcel_id and len(parcel_ids) == 1:
-        parcel_id = next(iter(parcel_ids))
-    ctx = load_parcel(parcel_id, token, geolocator, with_crops=False) if parcel_id else None
-    clock = ctx.clock if ctx else LocalTime()
-    today = clock.today()
+    animals: list
+    single: bool
+    now: dt.datetime
+    ctx: object
+    clock: LocalTime
+    today: dt.date
+    machine_names: dict
+    label_of: dict
+    activities: list
+    milk: list
+    herd: list
 
-    def local(value):
-        return clock(value) if value else None
+    def local(self, value):
+        return self.clock(value) if value else None
 
-    def machinery(refs) -> str:
+    def machinery(self, refs) -> str:
         names = []
         for ref in refs or []:
             m_id = (ref.get("@id") or "").split(":")[-1]
-            names.append(machine_names.get(m_id) or m_id)
+            names.append(self.machine_names.get(m_id) or m_id)
         return ", ".join(n for n in names if n)
 
-    label_of = {a.id: _animal_label(a) for a in animals}
+    def done_milk(self) -> list:
+        return [(a, m) for a, m in self.milk if not m.hasStartDatetime or m.hasStartDatetime <= self.now]
+
+    def activity_row(self, act, animal=None) -> list:
+        when = span(self.local(act.hasStartDatetime), self.local(act.hasEndDatetime), with_times=True)
+        if act.hasStartDatetime and act.hasStartDatetime > self.now:
+            when += "\nPlanned"
+        what = f"**{plain(act.title) or DASH}**" + (f"\n{plain(act.details)}" if act.details else "")
+        row = [when]
+        if animal is not None:
+            row.append(self.label_of.get(animal.id, DASH))
+        row += [what, self.machinery(act.usesAgriculturalMachinery) or DASH, plain(act.responsibleAgent) or DASH]
+        return row
+
+
+def _activities_by_kind(animals, animal_activities_by_animal: dict, herd_activities: list) -> tuple[list, list, list]:
+    """(activities, milk recordings, herd activities) in time order; a herd activity also recorded for an animal is
+    left out of the herd's."""
     activities, milk = [], []
     for animal in animals:
         for act in animal_activities_by_animal.get(animal.id, []):
@@ -210,117 +218,130 @@ def create_pdf_from_animals(
     activities.sort(key=start_key)
     milk.sort(key=start_key)
     herd.sort(key=start_key)
+    return activities, milk, herd
 
-    pdf = ReportPDF("Animal record" if single else "Animal report", report_id=report_id, created=today)
-    pdf.add_page()
-    period = period_text(from_date, to_date, today=today)
-    if single:
-        an = animals[0]
+
+def _animal_report(animals, token, animal_activities_by_animal, machine_names, herd_activities, parcel_id) -> _AnimalReport:
+    now = dt.datetime.now(dt.timezone.utc)
+    parcel_ids = {_animal_parcel_id(a) for a in animals if _animal_parcel_id(a)}
+    if not parcel_id and len(parcel_ids) == 1:
+        parcel_id = next(iter(parcel_ids))
+    ctx = load_parcel(parcel_id, token, geolocator, with_crops=False) if parcel_id else None
+    clock = ctx.clock if ctx else LocalTime()
+    label_of = {a.id: _animal_label(a) for a in animals}
+    activities, milk, herd = _activities_by_kind(animals, animal_activities_by_animal, herd_activities)
+    return _AnimalReport(animals, len(animals) == 1, now, ctx, clock, clock.today(), machine_names, label_of,
+                         activities, milk, herd)
+
+
+def _title(pdf: ReportPDF, r: _AnimalReport, period: str) -> None:
+    ctx, clock = r.ctx, r.clock
+    if r.single:
+        an = r.animals[0]
         title = _animal_label(an) + (f" ({plain(an.nationalID)})" if an.nationalID and an.name else "")
         subtitle = "  ·  ".join(p for p in (_species_text(an), ctx.subtitle if ctx else "") if p)
         pdf.title_block(title, subtitle, [f"Activities: {period[0].lower()}{period[1:]}. Times are {clock.label}."])
     else:
-        species = {}
-        for a in animals:
-            species[plain(a.species) or "Other"] = species.get(plain(a.species) or "Other", 0) + 1
         title = ctx.title if ctx else "All animals"
         pdf.title_block(title, ctx.subtitle if ctx else "", [f"Activities: {period[0].lower()}{period[1:]}. "
                                                               f"Times are {clock.label}."])
 
-    # key figures
-    done_milk = [(a, m) for a, m in milk if not m.hasStartDatetime or m.hasStartDatetime <= now]
-    tiles = []
-    if single:
-        an = animals[0]
-        tiles.append(("Born", day(an.birthdate) if an.birthdate else DASH, _age(an.birthdate, today)))
-        tiles.append(("Sex", SEX.get(an.sex, "Not recorded"), "castrated" if an.isCastrated else ""))
-        if done_milk:
-            last = done_milk[-1][1]
-            tiles.append(("Lactation", _count_text(last.hasLactationNumber),
-                          f"{_count_text(last.hasDaysInMilk)} days in milk" if last.hasDaysInMilk else ""))
-            tiles.append(("Latest milk yield", f"{_value_text(last.hasMilkYield)} {unit_text(last.hasMilkYield.unit) if last.hasMilkYield else ''}".strip(),
-                          day(local(last.hasStartDatetime))))
-        else:
-            tiles.append(("Activities", str(len(activities)), period))
-    else:
-        tiles.append(("Animals", str(len(animals)), ", ".join(f"{n} {s.lower()}" for s, n in sorted(species.items(), key=lambda kv: -kv[1]))))
-        groups = {a.isMemberOfAnimalGroup.hasName for a in animals if a.isMemberOfAnimalGroup and a.isMemberOfAnimalGroup.hasName}
-        tiles.append(("Groups", str(len(groups)), ", ".join(sorted(groups))))
-        tiles.append(("Milk recordings", str(len(done_milk)),
-                      f"{len({a.id for a, _ in done_milk})} animals" if done_milk else ""))
-        yields = [_value(m.hasMilkYield) for _, m in done_milk if _value(m.hasMilkYield) is not None]
-        if yields:
-            unit = next(unit_text(m.hasMilkYield.unit) for _, m in done_milk if m.hasMilkYield)
-            tiles.append(("Average milk yield", f"{number(sum(yields) / len(yields))} {unit}", "over all recordings"))
-        else:
-            tiles.append(("Activities", str(len(activities) + len(herd)), "recorded in this period"))
-    pdf.key_figures(tiles)
 
-    # chart: average milk yield per recording day (herd) or per recording (one animal)
+def _single_animal_tiles(r: _AnimalReport, period: str) -> list:
+    an = r.animals[0]
+    done_milk = r.done_milk()
+    tiles = [("Born", day(an.birthdate) if an.birthdate else DASH, _age(an.birthdate, r.today)),
+             ("Sex", SEX.get(an.sex, "Not recorded"), "castrated" if an.isCastrated else "")]
+    if done_milk:
+        last = done_milk[-1][1]
+        tiles.append(("Lactation", _count_text(last.hasLactationNumber),
+                      f"{_count_text(last.hasDaysInMilk)} days in milk" if last.hasDaysInMilk else ""))
+        tiles.append(("Latest milk yield", f"{_value_text(last.hasMilkYield)} {unit_text(last.hasMilkYield.unit) if last.hasMilkYield else ''}".strip(),
+                      day(r.local(last.hasStartDatetime))))
+    else:
+        tiles.append(("Activities", str(len(r.activities)), period))
+    return tiles
+
+
+def _herd_tiles(r: _AnimalReport) -> list:
+    animals, done_milk = r.animals, r.done_milk()
+    species = {}
+    for a in animals:
+        species[plain(a.species) or "Other"] = species.get(plain(a.species) or "Other", 0) + 1
+    tiles = [("Animals", str(len(animals)), ", ".join(f"{n} {s.lower()}" for s, n in sorted(species.items(), key=lambda kv: -kv[1])))]
+    groups = {a.isMemberOfAnimalGroup.hasName for a in animals if a.isMemberOfAnimalGroup and a.isMemberOfAnimalGroup.hasName}
+    tiles.append(("Groups", str(len(groups)), ", ".join(sorted(groups))))
+    tiles.append(("Milk recordings", str(len(done_milk)),
+                  f"{len({a.id for a, _ in done_milk})} animals" if done_milk else ""))
+    yields = [_value(m.hasMilkYield) for _, m in done_milk if _value(m.hasMilkYield) is not None]
+    if yields:
+        unit = next(unit_text(m.hasMilkYield.unit) for _, m in done_milk if m.hasMilkYield)
+        tiles.append(("Average milk yield", f"{number(sum(yields) / len(yields))} {unit}", "over all recordings"))
+    else:
+        tiles.append(("Activities", str(len(r.activities) + len(r.herd)), "recorded in this period"))
+    return tiles
+
+
+def _milk_chart(pdf: ReportPDF, r: _AnimalReport) -> None:
+    """Average milk yield per recording day (herd) or per recording (one animal), with three days or more."""
+    done_milk = r.done_milk()
     by_day = {}
     for _, m in done_milk:
         value = _value(m.hasMilkYield)
         if value is not None and m.hasStartDatetime:
-            by_day.setdefault(local(m.hasStartDatetime).date(), []).append(value)
+            by_day.setdefault(r.local(m.hasStartDatetime).date(), []).append(value)
     if len(by_day) >= 3:
         unit = next(unit_text(m.hasMilkYield.unit) for _, m in done_milk if m.hasMilkYield)
         points = [(dt.datetime.combine(d, dt.time(12)), sum(v) / len(v)) for d, v in sorted(by_day.items())]
-        pdf.heading("Milk yield" if single else "Average milk yield per recording day", needs=64)
+        pdf.heading("Milk yield" if r.single else "Average milk yield per recording day", needs=64)
         y = pdf.get_y()
         pdf.image(line_chart(points, unit, kind="milk"), x=LEFT, y=y, w=CONTENT_WIDTH)
         pdf.set_y(y + 52 + 5)
 
-    if single:
-        an = animals[0]
-        facts = [
-            ("Name", plain(an.name)), ("Identification number", plain(an.nationalID)),
-            ("Species and breed", _species_text(an)), ("Group", plain(an.isMemberOfAnimalGroup.hasName)
-                                                       if an.isMemberOfAnimalGroup else ""),
-            ("Born", f"{day_long(an.birthdate)} ({_age(an.birthdate, today)})" if an.birthdate else ""),
-            ("Sex", SEX.get(an.sex, "") + (", castrated" if an.isCastrated and SEX.get(an.sex) else "")),
-            ("No longer on the farm since", day_long(an.invalidatedAtTime) if an.invalidatedAtTime else ""),
-            ("Notes", plain(an.description)),
-        ]
-        pdf.heading("The animal", needs=50)
-        top = pdf.get_y()
-        filled = [f for f in facts if f[1]]
-        half = (len(filled) + 1) // 2
-        pdf.set_y(max(pdf.facts(filled[:half], x=LEFT, y=top, w=86), pdf.facts(filled[half:], x=110, y=top, w=84)) + 3)
-    if ctx:
-        farm_and_parcel(pdf, ctx, heading="Where the animals are" if not single else "Where the animal is")
 
-    # the herd
-    if not single:
-        rows = []
-        for a in sorted(animals, key=lambda a: (plain(a.isMemberOfAnimalGroup.hasName) if a.isMemberOfAnimalGroup else "", _animal_label(a))):
-            rows.append([f"**{_animal_label(a)}**" + (f"\n{plain(a.nationalID)}" if a.nationalID and a.name else ""),
-                         _species_text(a) or DASH, SEX.get(a.sex, DASH) + (", castrated" if a.isCastrated and SEX.get(a.sex) else ""),
-                         (day(a.birthdate) + (f"\n{_age(a.birthdate, today)}" if _age(a.birthdate, today) else "")) if a.birthdate else DASH,
-                         plain(a.isMemberOfAnimalGroup.hasName) if a.isMemberOfAnimalGroup else DASH])
-        widths = (48, 44, 22, 28, 36)
-        pdf.section("Animals", "animals", f"{len(rows)} animals", needs=pdf.needs_for(rows, widths))
-        pdf.data_table(["Animal", "Species and breed", "Sex", "Born", "Group"], rows, widths,
-                       ("LEFT", "LEFT", "LEFT", "LEFT", "LEFT"))
+def _the_animal(pdf: ReportPDF, r: _AnimalReport) -> None:
+    an, today = r.animals[0], r.today
+    facts = [
+        ("Name", plain(an.name)), ("Identification number", plain(an.nationalID)),
+        ("Species and breed", _species_text(an)), ("Group", plain(an.isMemberOfAnimalGroup.hasName)
+                                                   if an.isMemberOfAnimalGroup else ""),
+        ("Born", f"{day_long(an.birthdate)} ({_age(an.birthdate, today)})" if an.birthdate else ""),
+        ("Sex", SEX.get(an.sex, "") + (", castrated" if an.isCastrated and SEX.get(an.sex) else "")),
+        ("No longer on the farm since", day_long(an.invalidatedAtTime) if an.invalidatedAtTime else ""),
+        ("Notes", plain(an.description)),
+    ]
+    pdf.heading("The animal", needs=50)
+    top = pdf.get_y()
+    filled = [f for f in facts if f[1]]
+    half = (len(filled) + 1) // 2
+    pdf.set_y(max(pdf.facts(filled[:half], x=LEFT, y=top, w=86), pdf.facts(filled[half:], x=110, y=top, w=84)) + 3)
 
-    def activity_row(act, animal=None):
-        when = span(local(act.hasStartDatetime), local(act.hasEndDatetime), with_times=True)
-        if act.hasStartDatetime and act.hasStartDatetime > now:
-            when += "\nPlanned"
-        what = f"**{plain(act.title) or DASH}**" + (f"\n{plain(act.details)}" if act.details else "")
-        row = [when]
-        if animal is not None:
-            row.append(label_of.get(animal.id, DASH))
-        row += [what, machinery(act.usesAgriculturalMachinery) or DASH, plain(act.responsibleAgent) or DASH]
-        return row
 
-    if herd:
-        rows = [activity_row(act) for act in herd]
-        widths = (28, 82, 30, 38)
-        pdf.section("Herd activities", "animals", f"{len(rows)} activities", needs=pdf.needs_for(rows, widths))
-        pdf.data_table(["Date and time", "Activity", "Machinery", "Done by"], rows, widths,
-                       ("LEFT", "LEFT", "LEFT", "LEFT"))
+def _herd_table(pdf: ReportPDF, r: _AnimalReport) -> None:
+    today = r.today
+    rows = []
+    for a in sorted(r.animals, key=lambda a: (plain(a.isMemberOfAnimalGroup.hasName) if a.isMemberOfAnimalGroup else "", _animal_label(a))):
+        rows.append([f"**{_animal_label(a)}**" + (f"\n{plain(a.nationalID)}" if a.nationalID and a.name else ""),
+                     _species_text(a) or DASH, SEX.get(a.sex, DASH) + (", castrated" if a.isCastrated and SEX.get(a.sex) else ""),
+                     (day(a.birthdate) + (f"\n{_age(a.birthdate, today)}" if _age(a.birthdate, today) else "")) if a.birthdate else DASH,
+                     plain(a.isMemberOfAnimalGroup.hasName) if a.isMemberOfAnimalGroup else DASH])
+    widths = (48, 44, 22, 28, 36)
+    pdf.section("Animals", "animals", f"{len(rows)} animals", needs=pdf.needs_for(rows, widths))
+    pdf.data_table(["Animal", "Species and breed", "Sex", "Born", "Group"], rows, widths,
+                   ("LEFT", "LEFT", "LEFT", "LEFT", "LEFT"))
 
-    rows = [activity_row(act, None if single else animal) for animal, act in activities]
+
+def _herd_activities(pdf: ReportPDF, r: _AnimalReport) -> None:
+    rows = [r.activity_row(act) for act in r.herd]
+    widths = (28, 82, 30, 38)
+    pdf.section("Herd activities", "animals", f"{len(rows)} activities", needs=pdf.needs_for(rows, widths))
+    pdf.data_table(["Date and time", "Activity", "Machinery", "Done by"], rows, widths,
+                   ("LEFT", "LEFT", "LEFT", "LEFT"))
+
+
+def _animal_activities(pdf: ReportPDF, r: _AnimalReport) -> None:
+    single = r.single
+    rows = [r.activity_row(act, None if single else animal) for animal, act in r.activities]
     widths = (28, 82, 30, 38) if single else (26, 28, 64, 26, 34)
     headings = ["Date and time", "Activity", "Machinery", "Done by"] if single else \
         ["Date and time", "Animal", "Activity", "Machinery", "Done by"]
@@ -331,26 +352,36 @@ def create_pdf_from_animals(
     else:
         pdf.nothing("No activities were recorded for " + ("this animal" if single else "these animals") + " in this period.")
 
-    rows = []
-    for animal, m in milk:
-        when = day(local(m.hasStartDatetime)) + ("\nPlanned" if m.hasStartDatetime and m.hasStartDatetime > now else "")
-        row = [when] if single else [when, label_of.get(animal.id, DASH)]
-        row += [_count_text(m.hasDaysInMilk) if m.hasDaysInMilk else DASH,
-                _count_text(m.hasLactationNumber) if m.hasLactationNumber else DASH,
-                f"**{_value_text(m.hasMilkYield, 1)}**" if m.hasMilkYield else DASH,
-                _value_text(m.hasFat, 2) if m.hasFat else DASH, _value_text(m.hasProtein, 2) if m.hasProtein else DASH,
-                _value_text(m.hasRCS, 0) if m.hasRCS else DASH, _value_text(m.hasUrea, 1) if m.hasUrea else DASH]
-        rows.append(row)
+
+def _milk_row(r: _AnimalReport, animal, m) -> list:
+    when = day(r.local(m.hasStartDatetime)) + ("\nPlanned" if m.hasStartDatetime and m.hasStartDatetime > r.now else "")
+    row = [when] if r.single else [when, r.label_of.get(animal.id, DASH)]
+    row += [_count_text(m.hasDaysInMilk) if m.hasDaysInMilk else DASH,
+            _count_text(m.hasLactationNumber) if m.hasLactationNumber else DASH,
+            f"**{_value_text(m.hasMilkYield, 1)}**" if m.hasMilkYield else DASH,
+            _value_text(m.hasFat, 2) if m.hasFat else DASH, _value_text(m.hasProtein, 2) if m.hasProtein else DASH,
+            _value_text(m.hasRCS, 0) if m.hasRCS else DASH, _value_text(m.hasUrea, 1) if m.hasUrea else DASH]
+    return row
+
+
+def _milk_headings(milk: list, single: bool) -> list:
+    """The milk table's headings, each with the unit its first recording gives (else the usual one)."""
     units = {}
     for _, m in milk:
         for key, field in (("yield", m.hasMilkYield), ("fat", m.hasFat), ("protein", m.hasProtein),
                            ("cells", m.hasRCS), ("urea", m.hasUrea)):
             if field and field.unit and key not in units:
                 units[key] = unit_text(field.unit).replace(" cells/", "/")
-    headings = (["Date"] if single else ["Date", "Animal"]) + [
+    return (["Date"] if single else ["Date", "Animal"]) + [
         "Days in milk", "Lactation", f"Milk ({units.get('yield', 'kg/day')})", f"Fat ({units.get('fat', '%')})",
         f"Protein ({units.get('protein', '%')})", f"Cells ({units.get('cells', '×1000/mL')})",
         f"Urea ({units.get('urea', 'mg/dL')})"]
+
+
+def _milk_recording(pdf: ReportPDF, r: _AnimalReport) -> None:
+    single, milk = r.single, r.milk
+    rows = [_milk_row(r, animal, m) for animal, m in milk]
+    headings = _milk_headings(milk, single)
     widths = (26, 18, 18, 24, 18, 20, 30, 24) if single else (22, 28, 15, 16, 20, 15, 18, 26, 18)
     pdf.section("Milk recording", "milk", f"{len(rows)} recordings" if rows else "", needs=pdf.needs_for(rows, widths))
     if rows:
@@ -360,6 +391,38 @@ def create_pdf_from_animals(
             pdf.note("Recording method: " + "; ".join(controls) + ".")
     else:
         pdf.nothing("No milk recordings in this period.")
+
+
+def create_pdf_from_animals(
+    animals: List[Animal],
+    token: dict[str, str],
+    animal_activities_by_animal: dict[str, List[AnimalActivity]] = None,
+    machine_names: dict[str, str] = None,
+    from_date=None,
+    to_date=None,
+    herd_activities: List[AnimalActivity] = None,
+    parcel_id: str = None,
+    report_id: str = None,
+):
+    """The animal report: a herd on a parcel, or one animal, with their activities and milk recordings."""
+    r = _animal_report(animals, token, animal_activities_by_animal or {}, machine_names or {}, herd_activities or [],
+                       parcel_id)
+    pdf = ReportPDF("Animal record" if r.single else "Animal report", report_id=report_id, created=r.today)
+    pdf.add_page()
+    period = period_text(from_date, to_date, today=r.today)
+    _title(pdf, r, period)
+    pdf.key_figures(_single_animal_tiles(r, period) if r.single else _herd_tiles(r))
+    _milk_chart(pdf, r)
+    if r.single:
+        _the_animal(pdf, r)
+    if r.ctx:
+        farm_and_parcel(pdf, r.ctx, heading="Where the animals are" if not r.single else "Where the animal is")
+    if not r.single:
+        _herd_table(pdf, r)
+    if r.herd:
+        _herd_activities(pdf, r)
+    _animal_activities(pdf, r)
+    _milk_recording(pdf, r)
 
     pdf.ln(3)
     pdf.paragraph("About this report: it lists what was recorded in OpenAgri's farm calendar. Check the records "

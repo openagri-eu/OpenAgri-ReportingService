@@ -7,6 +7,8 @@ import logging
 from dataclasses import dataclass, field
 from typing import Optional
 
+from geopy.geocoders import Nominatim
+
 from core import settings
 from utils.json_handler import make_get_request
 from utils.parcel_image import draw_parcel_map
@@ -15,6 +17,9 @@ from utils.report_style import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Finds a parcel's place, postcode and country (for local times) from its point; one for all reports.
+geolocator = Nominatim(user_agent="reporting_open_agri_app", timeout=5)
 
 # English country names Farm Calendar addresses may use, for when the map lookup gives no country code.
 COUNTRY_CODES = {
